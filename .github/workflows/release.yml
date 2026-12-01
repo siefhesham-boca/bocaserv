@@ -69,3 +69,21 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      # The `boca` command-line tool for the same OS/CPU, attached to the same release.
+      - name: Build and attach the boca CLI
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          target=$(echo "${{ matrix.args }}" | sed -n 's/.*--target \([^ ]*\).*/\1/p')
+          if [ -n "$target" ]; then cargo build --release -p bocaserv-cli --target "$target"; dir="target/$target/release"; else cargo build --release -p bocaserv-cli; dir="target/release"; fi
+          case "${{ runner.os }}-${target:-native}" in
+            macOS-aarch64*) name=boca-macos-arm64 ;;
+            macOS-x86_64*) name=boca-macos-x64 ;;
+            Linux-*) name=boca-linux-x64 ;;
+            Windows-*) name=boca-windows-x64.exe ;;
+          esac
+          src="$dir/boca"; [ "${{ runner.os }}" = Windows ] && src="$dir/boca.exe"
+          cp "$src" "$name"
+          gh release upload "${{ github.ref_name }}" "$name" --clobber

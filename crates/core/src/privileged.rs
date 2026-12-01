@@ -45,22 +45,35 @@ pub fn run_as_root(boca_exe: &Path, action: &str, tld: &str, port: u16) -> Resul
     validate(action, tld, &ca_cert())?;
     match platform().os {
         Os::Macos => {
-            let shell = args
-                .iter()
-                .map(|a| sh_quote(a))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let script = format!(
-                "do shell script \"{}\" with prompt \"BocaServ needs your password to set up .{tld} domains and trust its HTTPS certificate.\" with administrator privileges",
-                applescript_escape(&shell)
-            );
-            let out = Command::new("osascript").arg("-e").arg(script).output()?;
-            if !out.status.success() {
-                bail!(
-                    "admin step failed or was cancelled: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
+            // Root is only needed for /etc/resolver/<tld>, and only when it has to change: skip it when the file is
+            // already ours, or belongs to another tool (Valet's dnsmasq) that already sends .<tld> here.
+            let file = resolver_file(tld);
+            let need_root = if action == "setup" {
+                !file.exists()
+            } else {
+                resolver_installed(tld, port)
+            };
+            if need_root {
+                let shell = args
+                    .iter()
+                    .map(|a| sh_quote(a))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let script = format!(
+                    "do shell script \"{}\" with prompt \"BocaServ needs your password to set up .{tld} domains.\" with administrator privileges",
+                    applescript_escape(&shell)
                 );
+                let out = Command::new("osascript").arg("-e").arg(script).output()?;
+                if !out.status.success() {
+                    bail!(
+                        "admin step failed or was cancelled: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    );
+                }
             }
+            // Trust is set from the user's own session: macOS shows its password dialog for it. Done as root
+            // (no window to show the dialog), macOS refuses with "no user interaction was possible".
+            mac_trust(action)?;
         }
         Os::Linux => {
             let status = Command::new("pkexec")
@@ -104,40 +117,47 @@ pub fn perform(args: &[String]) -> Result<()> {
                     fs::write(&file, &ours)?;
                 }
             }
-            if !cert.is_file() {
-                bail!(
-                    "{} does not exist yet (run `boca start` once first)",
-                    cert.display()
-                );
-            }
-            let status = Command::new("security")
-                .args([
-                    "add-trusted-cert",
-                    "-d",
-                    "-r",
-                    "trustRoot",
-                    "-k",
-                    "/Library/Keychains/System.keychain",
-                ])
-                .arg(&cert)
-                .status()?;
-            if !status.success() {
-                bail!("trusting the certificate failed");
-            }
         }
         "undo" => {
             if fs::read_to_string(&file).is_ok_and(|s| s == ours) {
                 fs::remove_file(&file)?;
             }
-            if cert.is_file() {
-                let _ = Command::new("security")
-                    .arg("remove-trusted-cert")
-                    .arg("-d")
-                    .arg(&cert)
-                    .status();
-            }
         }
         _ => unreachable!(),
+    }
+    Ok(())
+}
+
+/// macOS: trust (or stop trusting) BocaServ's CA for this user. Runs as the user, not root, so macOS can show
+/// its own password dialog; Safari, Chrome and Edge all honour the user's trust settings.
+fn mac_trust(action: &str) -> Result<()> {
+    let cert = ca_cert();
+    if !cert.is_file() {
+        if action == "undo" {
+            return Ok(());
+        }
+        bail!(
+            "{} does not exist yet (start the web server once first)",
+            cert.display()
+        );
+    }
+    let keychain = dirs::home_dir()
+        .unwrap_or_default()
+        .join("Library/Keychains/login.keychain-db");
+    let mut cmd = Command::new("security");
+    if action == "setup" {
+        cmd.args(["add-trusted-cert", "-r", "trustRoot", "-k"])
+            .arg(&keychain)
+            .arg(&cert);
+    } else {
+        cmd.arg("remove-trusted-cert").arg(&cert);
+    }
+    let out = cmd.output()?;
+    if !out.status.success() && action == "setup" {
+        bail!(
+            "trusting the certificate failed or was cancelled: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     Ok(())
 }
@@ -414,7 +434,7 @@ pub fn describe(action: &str, tld: &str, port: u16) -> Vec<String> {
                     .join("; ")
             ),
             format!(
-                "security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain \"{}\"",
+                "as you (macOS asks for your password): security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db \"{}\"",
                 cert.display()
             ),
         ],
@@ -423,7 +443,10 @@ pub fn describe(action: &str, tld: &str, port: u16) -> Vec<String> {
                 "remove {} if BocaServ wrote it",
                 resolver_file(tld).display()
             ),
-            format!("security remove-trusted-cert -d \"{}\"", cert.display()),
+            format!(
+                "as you: security remove-trusted-cert \"{}\"",
+                cert.display()
+            ),
         ],
     }
 }

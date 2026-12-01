@@ -6,8 +6,8 @@ Open-source local development environment for PHP and Node projects on macOS, Li
 A desktop app and a `boca` CLI that install PHP, Node, Composer and Caddy in several versions side by side,
 serve your projects at `https://<name>.test`, pin tool versions per project, and keep each project's `.env` in sync.
 
-> Status: early development. The first release is published once the whole app works end to end.
-> Until then, build it from source (see [Development](#development)). Design: [SPEC.md](SPEC.md), progress: [PLAN.md](PLAN.md),
+> Status: first public release (0.1). Report problems in [Issues](https://github.com/siefhesham-boca/bocaserv/issues).
+> Design: [SPEC.md](SPEC.md), progress: [PLAN.md](PLAN.md),
 > changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Installation
@@ -24,16 +24,29 @@ Download the installer for your system from the [latest release](https://github.
 
 ### Linux
 
-- **Debian / Ubuntu:** download `bocaserv_<version>_amd64.deb`, then `sudo apt install ./bocaserv_<version>_amd64.deb`.
-- **Other distributions:** download `bocaserv_<version>_amd64.AppImage`, then `chmod +x` it and run it.
+- **Debian / Ubuntu:** download `BocaServ_<version>_amd64.deb`, then `sudo apt install ./BocaServ_<version>_amd64.deb`.
+- **Fedora / RHEL:** download `BocaServ-<version>-1.x86_64.rpm`, then `sudo dnf install ./BocaServ-<version>-1.x86_64.rpm`.
+- **Other distributions:** download `BocaServ_<version>_amd64.AppImage`, then `chmod +x` it and run it.
 
-Admin steps (trusting the HTTPS certificate, `.test` DNS) ask for your password through your desktop's polkit prompt.
+The one-time admin setup (Settings → Fix all, or `boca setup`) asks for your password through polkit and:
+points `.test` at BocaServ through systemd-resolved, adds BocaServ's certificate to the system CA store
+(Debian/Ubuntu and Fedora), and lets Caddy use ports 80/443 (`setcap`). Redis and custom PHP extensions are
+compiled on your machine, so install `build-essential` (Debian/Ubuntu) or "Development Tools" (Fedora).
 
 ### Windows
 
-1. Download `BocaServ_<version>_x64_en-US.msi` and run it.
+1. Download `BocaServ_<version>_x64-setup.exe` (or the `.msi`) and run it.
 2. SmartScreen may warn about an unknown publisher (the app is not signed yet): click **More info**, then **Run anyway**.
-3. Admin steps show the normal Windows UAC prompt.
+3. The one-time admin setup shows the normal UAC prompt. It trusts BocaServ's certificate and adds your sites to the
+   `hosts` file (run it again after adding sites; Doctor tells you when).
+
+Windows notes: PHP comes from windows.php.net with the common extensions switched on in its `php.ini`
+(extensions are switched on and off, not compiled). Redis has no official Windows build, so it is not offered there.
+
+### The `boca` command line
+
+Every release also has the `boca` CLI on its own: `boca-macos-arm64`, `boca-macos-x64`, `boca-linux-x64`,
+`boca-windows-x64.exe`. Put it somewhere on your `PATH` (and `chmod +x` it on macOS/Linux).
 
 ### First steps
 

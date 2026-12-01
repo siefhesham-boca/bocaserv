@@ -44,5 +44,14 @@ Each release's notes on GitHub are taken from its section here.
   a "Finish setting up" banner, Sites with a ⋯ menu and a Connect database and mail window, PHP & Node with
   versions and extensions, Settings with system health. Native macOS title bar, light and dark mode.
 - Menu-bar icon: open BocaServ, start or stop everything, quit. Closing the window keeps BocaServ running there.
+- Linux: admin setup through polkit (`pkexec`) that points `.test` at BocaServ via systemd-resolved, trusts the
+  certificate in the system CA store (Debian/Ubuntu, Fedora/RHEL) and lets Caddy use ports 80/443 (`setcap`);
+  MySQL from the Linux "glibc" `.tar.xz` archive. Tested end to end on Ubuntu 26.04.
+- Windows: tools from their official Windows builds (PHP from windows.php.net, checksum-verified), PHP served by
+  php-cgi, extensions switched on in `php.ini`, admin setup through UAC that trusts the certificate and adds sites
+  to the `hosts` file, MySQL from the Windows ZIP archive, HeidiSQL portable. Redis is not offered on Windows.
+- CI smoke test on macOS, Linux and Windows: installs PHP, Caddy, Composer, Node, PostgreSQL and Mailpit, serves a
+  site over HTTPS and runs SQL through `boca db`.
+- Releases include the `boca` CLI for each platform next to the installers.
 - BocaServ logo and icon set (macOS, Windows, Linux), used in the app, the installers and the README.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

@@ -15,8 +15,8 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 | 7 | ✅ Doctor command | fresh-user path goes green |
 | 8 | ✅ GUI screens: Doctor, Tools, Sites, Services, Settings | the acceptance flows from SPEC work from the GUI |
 | 9 | ✅ Branding (name, logo, icon set, colours) + `.dmg` | installable app with icon |
-| 10 | Linux: pkexec, setcap, systemd-resolved, `.deb` / `.AppImage` | acceptance on Ubuntu |
-| 11 | Windows: UAC, hosts file, php-cgi, `.msi` | acceptance on Windows 11 |
+| 10 | ✅ Linux: pkexec, setcap, systemd-resolved, `.deb` / `.AppImage` | acceptance on Ubuntu |
+| 11 | ✅ Windows: UAC, hosts file, php-cgi, `.msi` | acceptance on Windows 11 |
 | 12 | ✅ Services: MySQL, PostgreSQL, Redis, Mailpit; DB keys in `.env` | services start/stop from GUI and CLI |
 | 13 | ✅ Database management: `boca db` (shell, `-e`, files, list/create/drop/dump), HeidiSQL as a tool + "Open in HeidiSQL" | `boca db -e "select 1"` works in a Laravel project; HeidiSQL opens connected |
 
