@@ -36,8 +36,13 @@ Each release's notes on GitHub are taken from its section here.
   (checksum-verified), Redis built from the official source (verified against redis-hashes), Mailpit from its GitHub
   releases, MySQL from the macOS archive you download at dev.mysql.com (`boca install mysql --file <archive>`).
 - `boca env --db mysql|postgres|redis --mail` points a project's `DB_*`, `REDIS_*` and `MAIL_*` at those services.
-- Redesigned desktop app: native macOS title bar and sidebar, light and dark mode following the system, an Overview
-  "rack" with a status light and switch for the web server and every service, grouped lists in the style of
-  System Settings, and a `.env` panel per site to connect a database and Mailpit.
+- `boca db`: an SQL shell on the project's database (from `.env`), `-e "<sql>"`, `boca db < file.sql`,
+  `boca db list|create|drop --yes|dump <name>`, and `boca db heidisql`.
+- HeidiSQL as an installable app (macOS, Apple Silicon; checksum from heidisql.com) with "Open in HeidiSQL"
+  connected to the running MySQL or PostgreSQL.
+- Redesigned desktop app: a Dashboard of service cards (status, one main action each, Open in HeidiSQL / inbox),
+  a "Finish setting up" banner, Sites with a ⋯ menu and a Connect database and mail window, PHP & Node with
+  versions and extensions, Settings with system health. Native macOS title bar, light and dark mode.
+- Menu-bar icon: open BocaServ, start or stop everything, quit. Closing the window keeps BocaServ running there.
 - BocaServ logo and icon set (macOS, Windows, Linux), used in the app, the installers and the README.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

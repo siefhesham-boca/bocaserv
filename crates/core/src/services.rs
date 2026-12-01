@@ -27,7 +27,7 @@ pub struct Status {
     pub url: Option<String>,
 }
 
-fn port(tool: Tool, cfg: &sites::Config) -> u16 {
+pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
     match tool {
         Tool::Mysql => cfg.mysql_port,
         Tool::Postgres => cfg.postgres_port,
@@ -42,7 +42,7 @@ fn pidfile(tool: Tool) -> PathBuf {
 }
 
 /// The version to run: global default, else newest installed.
-fn version(tool: Tool) -> Option<String> {
+pub(crate) fn version(tool: Tool) -> Option<String> {
     versions::resolve(tool, &paths::home())
         .ok()
         .map(|r| r.version)
@@ -53,7 +53,7 @@ fn data_dir(tool: Tool, version: &str) -> PathBuf {
     paths::home().join("data").join(format!("{tool}-{series}"))
 }
 
-fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
+pub(crate) fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
     let dir = paths::tool_dir(tool.name()).join(version);
     match tool {
         Tool::Mailpit => dir.join(name),

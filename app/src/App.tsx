@@ -1,32 +1,37 @@
 import { ReactNode, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import logo from "./logo.svg";
 import { api } from "./api";
-import { BoxIcon, GearIcon, GlobeIcon, PulseIcon, RackIcon } from "./icons";
-import Overview from "./pages/Overview";
+import { BoxIcon, GearIcon, GlobeIcon, RackIcon } from "./icons";
+import Dashboard from "./pages/Dashboard";
 import Sites from "./pages/Sites";
-import Tools from "./pages/Tools";
-import Doctor from "./pages/Doctor";
+import Versions from "./pages/Versions";
 import Settings from "./pages/Settings";
 
-type PageKey = "overview" | "sites" | "tools" | "doctor" | "settings";
+export type PageKey = "dashboard" | "sites" | "versions" | "settings";
 const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
-  { key: "overview", label: "Overview", icon: <RackIcon /> },
+  { key: "dashboard", label: "Dashboard", icon: <RackIcon /> },
   { key: "sites", label: "Sites", icon: <GlobeIcon /> },
-  { key: "tools", label: "Tools", icon: <BoxIcon /> },
-  { key: "doctor", label: "Doctor", icon: <PulseIcon /> },
+  { key: "versions", label: "PHP & Node", icon: <BoxIcon /> },
   { key: "settings", label: "Settings", icon: <GearIcon /> },
 ];
 
 function App() {
-  const [page, setPage] = useState<PageKey>("overview");
-  const [missing, setMissing] = useState(0);
-  const [siteCount, setSiteCount] = useState<number | null>(null);
+  const [page, setPage] = useState<PageKey>("dashboard");
+  // Bumped when something changes outside the window (menu-bar Start/Stop everything) so pages reload.
+  const [tick, setTick] = useState(0);
+  const [sites, setSites] = useState<number | null>(null);
 
-  // Sidebar hints: required Doctor items missing, number of sites. Refreshed when the page changes.
   useEffect(() => {
-    api.doctorChecks().then((c) => setMissing(c.filter((x) => !x.ok && x.required).length), () => {});
-    api.sitesList().then((s) => setSiteCount(s.length), () => {});
-  }, [page]);
+    const off = listen<string | null>("state-changed", (e) => {
+      setTick((t) => t + 1);
+      if (e.payload) alert(e.payload);
+    });
+    return () => void off.then((f) => f());
+  }, []);
+  useEffect(() => {
+    api.sitesList().then((s) => setSites(s.length), () => {});
+  }, [page, tick]);
 
   return (
     <div className="shell">
@@ -40,16 +45,17 @@ function App() {
           <button key={n.key} className="nav" aria-current={page === n.key ? "page" : undefined} onClick={() => setPage(n.key)}>
             {n.icon}
             {n.label}
-            {n.key === "sites" && siteCount != null && <span className="badge">{siteCount}</span>}
-            {n.key === "doctor" && missing > 0 && <span className="alert" aria-label={`${missing} missing`} />}
+            {n.key === "sites" && sites != null && <span className="count">{sites}</span>}
           </button>
         ))}
+        <div className="foot">
+          <span className="muted">Closing the window keeps BocaServ running in the menu bar.</span>
+        </div>
       </nav>
       <main>
-        {page === "overview" && <Overview onOpen={setPage} />}
-        {page === "sites" && <Sites />}
-        {page === "tools" && <Tools />}
-        {page === "doctor" && <Doctor />}
+        {page === "dashboard" && <Dashboard tick={tick} go={setPage} />}
+        {page === "sites" && <Sites tick={tick} />}
+        {page === "versions" && <Versions />}
         {page === "settings" && <Settings />}
       </main>
     </div>

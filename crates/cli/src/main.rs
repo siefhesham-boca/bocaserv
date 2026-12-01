@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{dns, doctor, env, php_ext, privileged, services, shims, sites, versions};
+use bocaserv_core::{db, dns, doctor, env, php_ext, privileged, services, shims, sites, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -65,6 +65,21 @@ enum Command {
         #[arg(long)]
         mail: bool,
     },
+    /// Run SQL on a BocaServ MySQL/PostgreSQL. With no options: an interactive shell on this project's database
+    /// (from .env). `boca db -e "select 1"`, `boca db < dump.sql`, `boca db list|create|drop|dump|heidisql`
+    Db {
+        /// mysql or postgres (default: DB_CONNECTION in .env, else mysql)
+        #[arg(long)]
+        engine: Option<Tool>,
+        /// Database name (default: DB_DATABASE in .env)
+        #[arg(long, short = 'd')]
+        database: Option<String>,
+        /// Run one statement and print the result
+        #[arg(long, short = 'e')]
+        execute: Option<String>,
+        #[command(subcommand)]
+        action: Option<DbAction>,
+    },
     /// Show MySQL, PostgreSQL, Redis and Mailpit: version, port, running or not
     Services,
     /// Start, stop or restart a service: `boca service start mysql`
@@ -95,6 +110,25 @@ enum Command {
         #[command(subcommand)]
         command: PhpCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum DbAction {
+    /// List databases
+    List,
+    /// Create a database
+    Create { name: String },
+    /// Delete a database and all its data
+    Drop {
+        name: String,
+        /// Confirm: the data cannot be recovered
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Write a SQL dump of a database to stdout: `boca db dump shop > shop.sql`
+    Dump { name: String },
+    /// Open the database in HeidiSQL
+    Heidisql,
 }
 
 #[derive(Subcommand)]
@@ -241,6 +275,55 @@ fn run(command: Command) -> Result<()> {
             print_sites()?;
         }
         Command::Env { dry_run, db, mail } => sync_env(dry_run, db, mail)?,
+        Command::Db {
+            engine,
+            database,
+            execute,
+            action,
+        } => {
+            let t = db::target(&std::env::current_dir()?, engine, database)?;
+            let mut cmd = match (&action, &execute) {
+                (Some(DbAction::List), _) => db::execute(
+                    &db::Target {
+                        database: None,
+                        ..t.clone()
+                    },
+                    &db::admin_sql(t.engine, "list", None)?,
+                )?,
+                (Some(DbAction::Create { name }), _) => db::execute(
+                    &db::Target {
+                        database: None,
+                        ..t.clone()
+                    },
+                    &db::admin_sql(t.engine, "create", Some(name))?,
+                )?,
+                (Some(DbAction::Drop { name, yes }), _) => {
+                    if !yes {
+                        anyhow::bail!(
+                            "this deletes {name} and all its data; run again with --yes to confirm"
+                        );
+                    }
+                    db::execute(
+                        &db::Target {
+                            database: None,
+                            ..t.clone()
+                        },
+                        &db::admin_sql(t.engine, "drop", Some(name))?,
+                    )?
+                }
+                (Some(DbAction::Dump { name }), _) => db::dump(t.engine, name)?,
+                (Some(DbAction::Heidisql), _) => {
+                    db::open_heidisql(&t)?;
+                    return Ok(());
+                }
+                (None, Some(sql)) => db::execute(&t, sql)?,
+                (None, None) => db::client(&t)?,
+            };
+            let code = cmd.status()?.code().unwrap_or(1);
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         Command::Services => {
             for s in services::status()? {
                 let state = if s.running { "running" } else { "stopped" };

@@ -1,6 +1,6 @@
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-/** Load data with an error state; `reload` re-runs it. */
+/** Load data with an error state; `reload` re-runs it. `deps` re-run it too (e.g. a refresh counter). */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -13,12 +13,12 @@ export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   return { data, error, reload };
 }
 
-/** Run one action at a time, with a busy label and an error. */
+/** Run one action at a time: `busy` names it (and which item it is for), errors land in `error`. */
 export function useAction() {
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ key: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const run = async (label: string, fn: () => Promise<unknown>) => {
-    setBusy(label);
+  const run = async (key: string, label: string, fn: () => Promise<unknown>) => {
+    setBusy({ key, label });
     setError(null);
     try {
       await fn();
@@ -32,11 +32,14 @@ export function useAction() {
 }
 export type Action = ReturnType<typeof useAction>;
 
-export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+export function Page({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <section className="page">
       <header className="page-head">
-        <h1>{title}</h1>
+        <div>
+          <h1>{title}</h1>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
         <div className="row">{actions}</div>
       </header>
       {children}
@@ -44,32 +47,95 @@ export function Page({ title, actions, children }: { title: string; actions?: Re
   );
 }
 
-/** Floating status: never shifts the layout under the pointer. */
-export function Toast({ busy, error, onClose }: { busy?: string | null; error?: string | null; onClose?: () => void }) {
-  if (busy)
+/** Bottom-centered status for the current action, or its error. */
+export function Toast({ action }: { action: Action }) {
+  if (action.busy)
     return (
       <div className="toast" role="status">
-        <span className="spinner" aria-hidden /> {busy}
+        <span className="spinner" aria-hidden />
+        {action.busy.label}
       </div>
     );
-  if (error)
+  if (action.error)
     return (
       <div className="toast error" role="alert">
-        {error}
-        {onClose && (
-          <button className="plain" onClick={onClose} aria-label="Dismiss">
-            ✕
-          </button>
-        )}
+        <span className="grow">{action.error}</span>
+        <button className="btn sm" onClick={action.clearError}>
+          Dismiss
+        </button>
       </div>
     );
   return null;
 }
 
-export function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
-  return <button className="switch" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} />;
+export function Tile({ text, color, small }: { text: string; color: string; small?: boolean }) {
+  return (
+    <span className={`tile${small ? " sm" : ""}`} style={{ background: color }} aria-hidden>
+      {text}
+    </span>
+  );
 }
 
-export function Led({ on, busy }: { on: boolean; busy?: boolean }) {
-  return <span className={`led${busy ? " busy" : on ? " on" : ""}`} aria-hidden />;
+export function StatusPill({ on, busy, onText = "Running", offText = "Stopped" }: { on: boolean; busy?: boolean; onText?: string; offText?: string }) {
+  return (
+    <span className={`pill${busy ? " busy" : on ? " on" : ""}`}>
+      <span className="dot" aria-hidden />
+      {busy ? "Working…" : on ? onText : offText}
+    </span>
+  );
+}
+
+/** "⋯" button with a small dropdown menu. Closes on outside click and Escape. */
+export function Menu({ label, items }: { label: string; items: ({ label: string; danger?: boolean; onSelect: () => void } | "divider")[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [open]);
+  return (
+    <div className="menu-wrap" ref={ref}>
+      <button className="btn ghost icon" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        ⋯
+      </button>
+      {open && (
+        <div className="menu" role="menu">
+          {items.map((it, i) =>
+            it === "divider" ? (
+              <hr key={i} />
+            ) : (
+              <button key={it.label} role="menuitem" className={it.danger ? "danger" : ""} onClick={() => (setOpen(false), it.onSelect())}>
+                {it.label}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [onClose]);
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title}>
+        <h2>{title}</h2>
+        {children}
+        <div className="modal-foot">{footer ?? <button className="btn" onClick={onClose}>Close</button>}</div>
+      </div>
+    </div>
+  );
 }

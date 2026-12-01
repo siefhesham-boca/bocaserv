@@ -140,6 +140,17 @@ async fn site_env(
 }
 
 #[tauri::command]
+async fn db_open_heidisql(engine: Tool) -> Res<()> {
+    blocking(move || {
+        bocaserv_core::db::open_heidisql(&bocaserv_core::db::Target {
+            engine,
+            database: None,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
 async fn services_status() -> Res<Vec<services::Status>> {
     blocking(services::status).await
 }
@@ -216,6 +227,7 @@ pub fn run() {
             site_link,
             site_unlink,
             site_env,
+            db_open_heidisql,
             services_status,
             service_start,
             service_stop,
@@ -225,7 +237,111 @@ pub fn run() {
             config_get,
             config_set,
             data_dir,
+            start_all,
+            stop_all,
         ])
+        .setup(|app| {
+            tray(app)?;
+            Ok(())
+        })
+        // Closing the window keeps BocaServ in the menu bar, like other local-server apps; Quit is in the tray menu.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running BocaServ");
+}
+
+/// Start the web server and every installed service.
+fn start_everything() -> anyhow::Result<()> {
+    sites::start()?;
+    for s in services::status()? {
+        if s.version.is_some() && !s.running {
+            services::start(s.tool)?;
+        }
+    }
+    Ok(())
+}
+
+fn stop_everything() -> anyhow::Result<()> {
+    sites::stop()?;
+    services::stop_all()
+}
+
+#[tauri::command]
+async fn start_all() -> Res<()> {
+    blocking(start_everything).await
+}
+
+#[tauri::command]
+async fn stop_all() -> Res<()> {
+    blocking(stop_everything).await
+}
+
+/// Menu-bar icon: open the window, start/stop everything, quit.
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use tauri::{Emitter, Manager};
+
+    let show = |app: &tauri::AppHandle| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    };
+    let menu = MenuBuilder::new(app)
+        .items(&[
+            &MenuItemBuilder::with_id("open", "Open BocaServ").build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id("start", "Start everything").build(app)?,
+            &MenuItemBuilder::with_id("stop", "Stop everything").build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id("quit", "Quit BocaServ").build(app)?,
+        ])
+        .build()?;
+    let mut builder = TrayIconBuilder::with_id("main")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .tooltip("BocaServ")
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "open" => show(app),
+            id @ ("start" | "stop") => {
+                let (app, start) = (app.clone(), id == "start");
+                std::thread::spawn(move || {
+                    let result = if start {
+                        start_everything()
+                    } else {
+                        stop_everything()
+                    };
+                    // The window refreshes on this event; errors are shown there.
+                    let _ = app.emit("state-changed", result.err().map(|e| format!("{e:#}")));
+                });
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(move |tray, event| {
+            if let TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            }
+            | TrayIconEvent::Click {
+                button: MouseButton::Right,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
 }

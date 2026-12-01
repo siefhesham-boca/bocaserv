@@ -25,10 +25,11 @@ pub enum Tool {
     Postgres,
     Redis,
     Mailpit,
+    Heidisql,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 8] = [
+    pub const ALL: [Tool; 9] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -37,6 +38,7 @@ impl Tool {
         Tool::Postgres,
         Tool::Redis,
         Tool::Mailpit,
+        Tool::Heidisql,
     ];
 
     pub fn name(self) -> &'static str {
@@ -49,6 +51,22 @@ impl Tool {
             Tool::Postgres => "postgres",
             Tool::Redis => "redis",
             Tool::Mailpit => "mailpit",
+            Tool::Heidisql => "heidisql",
+        }
+    }
+
+    /// How people write the name: "PHP", "Node.js", "PostgreSQL".
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Php => "PHP",
+            Tool::Node => "Node.js",
+            Tool::Caddy => "Caddy",
+            Tool::Composer => "Composer",
+            Tool::Mysql => "MySQL",
+            Tool::Postgres => "PostgreSQL",
+            Tool::Redis => "Redis",
+            Tool::Mailpit => "Mailpit",
+            Tool::Heidisql => "HeidiSQL",
         }
     }
 }
@@ -66,7 +84,7 @@ impl FromStr for Tool {
             .into_iter()
             .find(|t| t.name() == s)
             .ok_or_else(|| {
-                anyhow!("unknown tool '{s}' (known: php, node, caddy, composer, mysql, postgres, redis, mailpit)")
+                anyhow!("unknown tool '{s}' (known: php, node, caddy, composer, mysql, postgres, redis, mailpit, heidisql)")
             })
     }
 }
@@ -102,6 +120,11 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             .map(|c| c.version)
             .collect(),
         Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
+        // Only the version on the download page: that page is where its checksums are published.
+        Tool::Heidisql => {
+            os_arch(tool)?;
+            heidisql_latest()?.into_iter().map(|(v, _)| v).collect()
+        }
         Tool::Postgres => gh_tags("theseus-rs/postgresql-binaries", "", 2)?,
         // Server tags look like mysql-8.4.7; the repo also has many mysql-cluster-* tags.
         Tool::Mysql => {
@@ -172,6 +195,7 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
                 Unpack::TarGz { strip } => extract_tar_gz(&file, &staging, strip)?,
                 Unpack::File(name) => fs::rename(&file, staging.join(name))?,
                 Unpack::Source => build_redis(&file, &staging)?,
+                Unpack::MacZip => unzip_mac(&file, &staging)?,
             }
             let _ = fs::remove_file(&file);
         }
@@ -244,6 +268,51 @@ enum Unpack {
     File(&'static str),
     /// Redis source: compiled on this machine (no official binaries exist).
     Source,
+    /// A macOS .zip holding an .app bundle (extracted with the system's ditto).
+    MacZip,
+}
+
+/// (version, sha256) of the macOS HeidiSQL build listed on heidisql.com/download.php, which publishes the digest
+/// next to each file as `data-digest="sha256:…"`.
+fn heidisql_latest() -> Result<Vec<(String, String)>> {
+    let page = get_text("https://www.heidisql.com/download.php")?;
+    Ok(heidisql_from_page(&page).into_iter().collect())
+}
+
+fn heidisql_from_page(page: &str) -> Option<(String, String)> {
+    // Anchor on the macOS file name: the page lists other heidisql_* files (Linux .deb, …) first.
+    let end = page.find("_macos_app.zip")?;
+    let start = page[..end].rfind("heidisql_")? + "heidisql_".len();
+    let version = page[start..end].to_string();
+    if !is_stable(&version) {
+        return None;
+    }
+    let after = &page[end..];
+    let digest = after
+        .split("data-digest=\"sha256:")
+        .nth(1)?
+        .get(..64)?
+        .to_lowercase();
+    digest
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then_some((version, digest))
+}
+
+fn unzip_mac(archive: &Path, dest: &Path) -> Result<()> {
+    let out = std::process::Command::new("ditto")
+        .arg("-x")
+        .arg("-k")
+        .arg(archive)
+        .arg(dest)
+        .output()?;
+    if !out.status.success() {
+        bail!(
+            "unzipping failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
 }
 
 pub const MYSQL_PAGE: &str = "https://dev.mysql.com/downloads/mysql/";
@@ -390,6 +459,13 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             if arm { "arm64" } else { "amd64" },
         ),
         Tool::Composer | Tool::Redis => ("", ""),
+        Tool::Heidisql => {
+            if !(mac && arm) {
+                // shortcut: HeidiSQL ships macOS for arm64 only; Linux builds come with the Linux phase.
+                bail!("HeidiSQL is available here for Apple Silicon Macs only for now");
+            }
+            ("macos", "arm64")
+        }
         Tool::Mailpit => (
             if mac { "darwin" } else { "linux" },
             if arm { "arm64" } else { "amd64" },
@@ -451,6 +527,19 @@ fn artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 checksum: Checksum::Sha256(checksum_for(&sum, "composer.phar")?),
                 url: format!("{base}/composer.phar"),
                 unpack: Unpack::File("composer.phar"),
+            }]
+        }
+        Tool::Heidisql => {
+            let (_, sha) = heidisql_latest()?
+                .into_iter()
+                .find(|(v, _)| v == version)
+                .ok_or_else(|| anyhow!("HeidiSQL {version} is not on the download page; only the latest can be verified"))?;
+            vec![Artifact {
+                url: format!(
+                    "https://github.com/HeidiSQL/HeidiSQL/releases/download/v{version}/heidisql_{version}_macos_app.zip"
+                ),
+                checksum: Checksum::Sha256(sha),
+                unpack: Unpack::MacZip,
             }]
         }
         // shortcut: Mailpit publishes no checksums; HTTPS from GitHub releases only.
@@ -744,5 +833,20 @@ mod tests {
         extract_tar_gz(&archive, &out, 1).unwrap();
         assert_eq!(fs::read(out.join("bin/node")).unwrap(), b"hello");
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod heidisql_tests {
+    #[test]
+    fn reads_version_and_digest_from_the_download_page() {
+        let page = r#"<a href="https://github.com/HeidiSQL/HeidiSQL/releases/download/v12.22/heidisql_12.22_macos_app.zip">macOS arm64 App bundle</a> <a class="checksum" data-digest="sha256:F93137B1658C17DACB9EEE8ED20FF0BE79578076EE91C6EF140DC9A2BA9617ED">"#;
+        let (v, sha) = super::heidisql_from_page(page).unwrap();
+        assert_eq!(v, "12.22");
+        assert_eq!(
+            sha,
+            "f93137b1658c17dacb9eee8ed20ff0be79578076ee91c6ef140dc9a2ba9617ed"
+        );
+        assert!(super::heidisql_from_page("no links here").is_none());
     }
 }

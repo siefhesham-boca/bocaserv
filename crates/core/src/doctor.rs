@@ -49,7 +49,7 @@ pub fn checks() -> Vec<Check> {
     for tool in [Tool::Caddy, Tool::Php, Tool::Composer, Tool::Node] {
         let installed = tools::installed(tool).unwrap_or_default();
         out.push(Check {
-            name: format!("{tool}"),
+            name: tool.label().to_string(),
             ok: !installed.is_empty(),
             detail: if installed.is_empty() {
                 "not installed".into()

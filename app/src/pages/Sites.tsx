@@ -2,150 +2,171 @@ import { useState } from "react";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, EnvChange, Site, Tool } from "../api";
-import { Page, Toast, useAction, useLoad } from "../ui";
+import { Menu, Modal, Page, Tile, Toast, useAction, useLoad } from "../ui";
 
 const describe = (changes: EnvChange[]) => changes.map((c) => `${c.key}: ${c.old ?? "(not set)"} → ${c.new}`).join("\n");
+// A stable color per site name, from a small palette that works in light and dark.
+const PALETTE = ["#e8562f", "#6e71b8", "#0f7a93", "#3e9a4a", "#b45f9e", "#c2861a", "#3b6ba5"];
+const colorOf = (name: string) => PALETTE[[...name].reduce((h, c) => h + c.charCodeAt(0), 0) % PALETTE.length];
 
-export default function Sites() {
-  const { data: sites, error, reload } = useLoad(api.sitesList);
-  const { data: running, reload: reloadRunning } = useLoad(api.sitesRunning);
-  const { data: php } = useLoad(async () => (await api.toolsInstalled()).php);
+export default function Sites({ tick }: { tick: number }) {
+  const { data: sites, reload } = useLoad(api.sitesList, [tick]);
+  const { data: running, reload: reloadRunning } = useLoad(api.sitesRunning, [tick]);
+  const { data: php } = useLoad(async () => (await api.toolsInstalled()).php, [tick]);
   const action = useAction();
-  const [envFor, setEnvFor] = useState<string | null>(null);
+  const [envFor, setEnvFor] = useState<Site | null>(null);
+  const refresh = () => (reload(), reloadRunning());
 
-  const refresh = () => {
-    reload();
-    reloadRunning();
-  };
   const pickFolder = async () => {
     const dir = await open({ directory: true });
     return typeof dir === "string" ? dir : null;
   };
-
   const addProject = async () => {
     const dir = await pickFolder();
     if (!dir) return;
-    action.run("Adding the project…", async () => {
+    action.run("add", "Adding the project…", async () => {
       const changes = await api.siteLink(dir, null);
       refresh();
-      if (changes.length) await message(`BocaServ pointed the project's .env at its new address:\n\n${describe(changes)}\n\nThe original is saved as .env.bocaserv.bak.`, { title: "Project added" });
+      if (changes.length) await message(`Its .env now points at the new address:\n\n${describe(changes)}\n\nThe original is saved as .env.bocaserv.bak.`, { title: "Project added" });
     });
   };
-
-  const parkFolder = async () => {
+  const addFolder = async () => {
     const dir = await pickFolder();
-    if (dir) action.run("Adding the folder…", async () => (await api.park(dir), refresh()));
+    if (dir) action.run("add", "Adding every project in the folder…", async () => (await api.park(dir), refresh()));
   };
-
   const remove = async (s: Site) => {
     if (await ask(`Stop serving ${s.name}? Your project files stay where they are.`, { title: "Remove site", kind: "warning", okLabel: "Remove" }))
-      action.run(`Removing ${s.name}…`, async () => (await api.siteUnlink(s.name), refresh()));
+      action.run(s.name, `Removing ${s.name}…`, async () => (await api.siteUnlink(s.name), refresh()));
   };
 
   return (
     <Page
       title="Sites"
+      subtitle={running ? "Every site is live over HTTPS, on its own PHP version." : "The web server is off. Start it from the Dashboard to open your sites."}
       actions={
         <>
-          <button onClick={parkFolder} disabled={!!action.busy}>
-            Add a folder of projects…
+          <button className="btn lg" onClick={addFolder} disabled={!!action.busy}>
+            Add a folder of projects
           </button>
-          <button className="primary" onClick={addProject} disabled={!!action.busy}>
-            Add a project…
+          <button className="btn lg primary" onClick={addProject} disabled={!!action.busy}>
+            Add a project
           </button>
         </>
       }
     >
-      <p className="lead">
-        {running ? "Every site is live over HTTPS on its own PHP version." : "The web server is off; sites open once you switch it on in Overview."}
-      </p>
-      <div className="group">
-        {sites?.length === 0 && <div className="empty">Add a project folder, or a folder that holds all your projects.</div>}
+      <div className="list">
+        {sites?.length === 0 && (
+          <div className="empty">
+            <h3>No sites yet</h3>
+            <span>Add one project, or a folder that holds all of them. Each one opens at https://name.test.</span>
+            <button className="btn primary" onClick={addProject}>
+              Add a project
+            </button>
+          </div>
+        )}
         {sites?.map((s) => (
-          <div key={s.name}>
-            <div className="item">
-              <div className="grow">
-                <button className="url" onClick={() => openUrl(s.url)}>
-                  {s.url.replace("https://", "")}
-                </button>
-                <button className="path" title="Show in Finder" onClick={() => revealItemInDir(s.path)}>
-                  {s.path}
-                </button>
-              </div>
-              <span className="chip">{s.driver}</span>
-              <div className="end">
-                {s.driver !== "static" && (
-                  <>
-                    <label className="sr-only" htmlFor={`php-${s.name}`}>
-                      PHP version for {s.name}
-                    </label>
-                    <select
-                      id={`php-${s.name}`}
-                      value={s.php ?? ""}
-                      onChange={(e) => action.run(`Switching ${s.name} to PHP ${e.target.value}…`, async () => (await api.sitePinPhp(s.path, e.target.value), refresh()))}
-                    >
-                      {!s.php && <option value="">No PHP</option>}
-                      {php?.map((v) => (
-                        <option key={v} value={v}>
-                          PHP {v}
-                        </option>
-                      ))}
-                    </select>
-                  </>
-                )}
-                <button className="plain" aria-expanded={envFor === s.name} onClick={() => setEnvFor(envFor === s.name ? null : s.name)}>
-                  .env
-                </button>
-                <button className="plain danger" onClick={() => remove(s)}>
-                  Remove
-                </button>
+          <div className="list-row" key={s.name}>
+            <Tile text={s.name.slice(0, 2).toUpperCase()} color={colorOf(s.name)} small />
+            <div className="grow">
+              <div className="title">{s.url.replace("https://", "")}</div>
+              <div className="sub" title={s.path}>
+                {s.path}
               </div>
             </div>
-            {envFor === s.name && <EnvPanel site={s} action={action} onDone={() => setEnvFor(null)} />}
+            {s.driver === "static" ? (
+              <span className="pill">Static</span>
+            ) : (
+              <>
+                <label className="sr-only" htmlFor={`php-${s.name}`}>
+                  PHP version for {s.name}
+                </label>
+                <select
+                  id={`php-${s.name}`}
+                  className="pill"
+                  value={s.php ?? ""}
+                  onChange={(e) => action.run(s.name, `Switching ${s.name} to PHP ${e.target.value}…`, async () => (await api.sitePinPhp(s.path, e.target.value), refresh()))}
+                >
+                  {!s.php && <option value="">No PHP</option>}
+                  {php?.map((v) => (
+                    <option key={v} value={v}>
+                      PHP {v}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            <button className="btn primary sm" disabled={!running} onClick={() => openUrl(s.url)}>
+              Open
+            </button>
+            <Menu
+              label={`More for ${s.name}`}
+              items={[
+                { label: "Connect database and mail…", onSelect: () => setEnvFor(s) },
+                { label: "Show in Finder", onSelect: () => revealItemInDir(s.path) },
+                "divider",
+                { label: "Remove site", danger: true, onSelect: () => remove(s) },
+              ]}
+            />
           </div>
         ))}
       </div>
-      <Toast busy={action.busy} error={error ?? action.error} onClose={action.clearError} />
+      {envFor && <EnvModal site={envFor} onClose={() => setEnvFor(null)} action={action} />}
+      <Toast action={action} />
     </Page>
   );
 }
 
-/** Preview and apply .env changes: the site URL, plus optionally a BocaServ database and Mailpit. */
-function EnvPanel({ site, action, onDone }: { site: Site; action: ReturnType<typeof useAction>; onDone: () => void }) {
+/** Point the site's .env at its URL, and optionally at a BocaServ database and Mailpit, with a preview. */
+function EnvModal({ site, onClose, action }: { site: Site; onClose: () => void; action: ReturnType<typeof useAction> }) {
   const [db, setDb] = useState<Tool | "">("");
-  const [mail, setMail] = useState(false);
-  const [preview, setPreview] = useState<EnvChange[] | null>(null);
-  const args = [site.path, site.url, db || null, mail] as const;
+  const [mail, setMail] = useState(true);
+  const { data: preview, error } = useLoad(() => api.siteEnv(site.path, site.url, db || null, mail, true), [db, mail]);
 
   return (
-    <div className="item nested">
-      <div className="grow">
-        <div className="row wrap">
-          <label className="row">
-            Database
-            <select value={db} onChange={(e) => (setDb(e.target.value as Tool | ""), setPreview(null))}>
-              <option value="">Keep as is</option>
-              <option value="mysql">MySQL</option>
-              <option value="postgres">PostgreSQL</option>
-              <option value="redis">Redis (REDIS_*)</option>
-            </select>
-          </label>
-          <label className="row">
-            <input type="checkbox" checked={mail} onChange={(e) => (setMail(e.target.checked), setPreview(null))} /> Send mail to Mailpit
-          </label>
-        </div>
-        {preview && <pre className="sub mono">{preview.length ? describe(preview) : `.env already points at ${site.url}.`}</pre>}
+    <Modal
+      title={`Connect ${site.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="btn primary"
+            disabled={!preview?.length}
+            onClick={() => (onClose(), action.run(site.name, "Updating .env…", () => api.siteEnv(site.path, site.url, db || null, mail, false)))}
+          >
+            Update .env
+          </button>
+        </>
+      }
+    >
+      <p className="muted">BocaServ edits only these keys and keeps a copy of the original as .env.bocaserv.bak.</p>
+      <label className="stack">
+        <span className="muted">Database</span>
+        <select value={db} onChange={(e) => setDb(e.target.value as Tool | "")}>
+          <option value="">Keep what the project uses</option>
+          <option value="mysql">MySQL</option>
+          <option value="postgres">PostgreSQL</option>
+          <option value="redis">Redis (cache and queues)</option>
+        </select>
+      </label>
+      <label className="row">
+        <input type="checkbox" checked={mail} onChange={(e) => setMail(e.target.checked)} /> Catch outgoing mail in Mailpit
+      </label>
+      <div className="list" style={{ padding: "12px 16px" }}>
+        {error ? (
+          <span className="muted">{error}</span>
+        ) : preview == null ? (
+          <span className="muted">Checking .env…</span>
+        ) : preview.length === 0 ? (
+          <span className="muted">.env is already up to date.</span>
+        ) : (
+          <pre className="mono" style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+            {describe(preview)}
+          </pre>
+        )}
       </div>
-      <div className="end">
-        <button onClick={() => action.run("Checking .env…", async () => setPreview(await api.siteEnv(...args, true)))}>Preview</button>
-        <button
-          className="primary"
-          disabled={!preview?.length}
-          onClick={() => action.run("Updating .env…", async () => (await api.siteEnv(...args, false), onDone()))}
-        >
-          Update .env
-        </button>
-      </div>
-    </div>
+    </Modal>
   );
 }

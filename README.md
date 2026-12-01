@@ -97,6 +97,17 @@ cd ~/Code/my-app && boca env --db postgres --mail   # point DB_* and MAIL_* in .
 ```
 
 Mailpit catches every email your apps send; its inbox is at http://127.0.0.1:8025.
+
+### SQL from the terminal, and HeidiSQL
+
+```bash
+cd ~/Code/my-app
+boca db                           # SQL shell on this project's database (DB_CONNECTION / DB_DATABASE in .env)
+boca db -e "select count(*) from users"
+boca db < seed.sql                # run a file
+boca db list                      # also: create <name>, drop <name> --yes, dump <name> > backup.sql
+boca install heidisql && boca db heidisql   # open it in HeidiSQL, already connected
+```
 Ports: `boca config mysql-port|postgres-port|redis-port|mailpit-smtp-port|mailpit-http-port <port>`.
 
 Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,

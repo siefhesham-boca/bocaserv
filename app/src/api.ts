@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit";
+export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql";
 export const LANGUAGES: Tool[] = ["php", "node", "composer"];
 export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit"];
 export const TOOL_NAMES: Record<Tool, string> = {
@@ -12,6 +12,7 @@ export const TOOL_NAMES: Record<Tool, string> = {
   postgres: "PostgreSQL",
   redis: "Redis",
   mailpit: "Mailpit",
+  heidisql: "HeidiSQL",
 };
 
 export type Fix =
@@ -70,7 +71,25 @@ export const api = {
   servicesStatus: () => invoke<ServiceStatus[]>("services_status"),
   serviceStart: (tool: Tool) => invoke<void>("service_start", { tool }),
   serviceStop: (tool: Tool) => invoke<void>("service_stop", { tool }),
+  openHeidisql: (engine: Tool) => invoke<void>("db_open_heidisql", { engine }),
   configGet: () => invoke<Config>("config_get"),
   configSet: (key: string, value: string) => invoke<void>("config_set", { key, value }),
   dataDir: () => invoke<string>("data_dir"),
+};
+
+export const startAll = () => invoke<void>("start_all");
+export const stopAll = () => invoke<void>("stop_all");
+
+/** Identity of each tool: a two-letter mark and a color (no third-party logos). */
+export const IDENTITY: Record<Tool | "web", { mark: string; color: string }> = {
+  web: { mark: "Wb", color: "#e8562f" },
+  php: { mark: "Ph", color: "#6e71b8" },
+  node: { mark: "No", color: "#3e9a4a" },
+  composer: { mark: "Co", color: "#8a6a3d" },
+  caddy: { mark: "Ca", color: "#1f8f8a" },
+  mysql: { mark: "My", color: "#0f7a93" },
+  postgres: { mark: "Pg", color: "#3b6ba5" },
+  redis: { mark: "Re", color: "#d6372b" },
+  mailpit: { mark: "Ma", color: "#0f9d7a" },
+  heidisql: { mark: "He", color: "#5a6b7f" },
 };

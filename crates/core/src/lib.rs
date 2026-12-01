@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 
+pub mod db;
 pub mod dns;
 pub mod doctor;
 pub mod env;
