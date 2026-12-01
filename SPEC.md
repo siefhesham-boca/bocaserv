@@ -102,6 +102,27 @@ Resolution order for a project (first hit wins):
 Shims in `<data>/bin` resolve the version by walking up from the current directory, then `exec` the real binary.
 The web side uses the same resolution, so the browser and the terminal always agree.
 
+### Versions and PHP extensions
+
+- **Any version** a source publishes can be installed, several side by side; any installed version can be removed.
+- **PHP extensions are chosen per installed version.** Static PHP has extensions compiled in, so they cannot be
+  loaded or unloaded at runtime. BocaServ handles this in two ways:
+  1. **Prebuilt (default, fast):** the static-php-cli "common" build (≈40 extensions incl. pdo_mysql, pdo_pgsql,
+     pdo_sqlite, redis, gd, zip, bcmath; no intl).
+  2. **Custom build:** the user picks extensions (checkbox list in the GUI, `boca php ext add|remove <ext> --php 8.4` in the CLI)
+     and BocaServ builds that version with static-php-cli's own builder (`spc`, downloaded from dl.static-php.dev).
+     Adding or removing an extension rebuilds that one version (minutes, sources are cached); the old binary keeps
+     serving until the new one is ready, then it is swapped in. Needs a C toolchain (Xcode CLT / build-essential),
+     which Doctor checks and offers to install.
+- The chosen extension list is stored per version in `<data>/tools/php/<version>/extensions.json`, so rebuilds and
+  upgrades (8.4.23 → 8.4.24) keep the same set.
+- Windows uses windows.php.net builds, where extensions are real DLLs: add/remove there is just enabling them in php.ini.
+
+### Tool catalogue
+
+Tools are defined in one catalogue (name, version source, download URL pattern, checksum source, archive layout),
+so adding a tool (MySQL, PostgreSQL, Redis, Mailpit, Bun, …) is a catalogue entry plus a test, not new plumbing.
+
 ### `.env` updater
 
 When a site is linked, secured, renamed, or its DB service changes:
@@ -120,7 +141,7 @@ When a site is linked, secured, renamed, or its DB service changes:
 | Node     | nodejs.org/dist | `SHASUMS256.txt` |
 | Composer | getcomposer.org | published sha256 |
 | PHP (Win)| windows.php.net releases | published sha256 |
-| PHP (mac/Linux) | **open question** — php.net ships source only. Options: build from source (slow, needs toolchain), or static-php-cli prebuilt binaries (what most tools use). |
+| PHP (mac/Linux) | static-php-cli prebuilt binaries (dl.static-php.dev); php.net ships source only | published checksums where available, else size + version check after extract |
 | MySQL / PostgreSQL / Redis | phase 2 — vendor archives where they exist |
 
 ## CLI (`boca`)

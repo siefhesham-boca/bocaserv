@@ -2,6 +2,9 @@
 
 use serde::Serialize;
 
+pub mod paths;
+pub mod tools;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

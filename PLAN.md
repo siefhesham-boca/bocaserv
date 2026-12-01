@@ -5,8 +5,9 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 | # | Phase | Done when |
 |---|-------|-----------|
 | 0 | ✅ Scaffold: Cargo workspace (`core`, `cli`), Tauri v2 + React app, MIT license, README, CI build on macOS/Linux/Windows | `cargo test` and `npm run tauri build` pass in CI |
-| 1 | Core basics: OS/arch detect, data dirs, `sites.toml` / `.bocaserv.toml` read/write | unit tests |
-| 2 | Tool registry + downloader: list versions, download, checksum verify, extract. Caddy, Node, Composer, PHP | `boca install caddy` / `node 22` / `php 8.3` work, checksum mismatch rejected |
+| 1 | ✅ Core basics: OS/arch detect, data dirs (config files land with the phases that use them) | unit tests |
+| 2 | ✅ Tool registry + downloader: list versions, download, checksum verify, extract. Caddy, Node, Composer, PHP | `boca install caddy` / `node 22` / `php 8.3` work, checksum mismatch rejected |
+| 2b | PHP extensions: per-version list, custom builds via static-php-cli `spc`, add/remove = rebuild and swap | `boca php ext add intl --php 8.4` rebuilds and `php -m` shows intl; remove takes it out |
 | 3 | Shims + version resolution | `php -v` / `node -v` differ per project folder |
 | 4 | Sites: park/link, driver detect, Caddyfile generation, php-fpm per version, start/stop/reload | `http://app.test` (via hosts for now) serves a Laravel app on its pinned PHP |
 | 5 | Privileged helper (macOS osascript), `.test` DNS responder + resolver, `caddy trust` | `https://app.test` valid cert, no hosts edits |
@@ -20,6 +21,4 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 
 ## Open decisions
 
-1. **PHP binaries on macOS/Linux** — static-php-cli prebuilt (fast, used widely, not php.net) vs build from php.net source (official, slow, needs compilers).
-2. **Licence** — MIT proposed.
-3. **Where to publish** — GitHub org/user for the repo.
+Decided: PHP on macOS/Linux comes from static-php-cli prebuilt binaries; MIT licence; repo at github.com/siefhesham-boca/bocaserv.
