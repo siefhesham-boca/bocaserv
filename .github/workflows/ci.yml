@@ -112,7 +112,7 @@ jobs:
           $B start
           $B setup
           sleep 2
-          out=$(/c/Windows/System32/curl.exe -s --max-time 20 https://shop.test:18443/)
+          out=$(/c/Windows/System32/curl.exe -sS --ssl-no-revoke --max-time 20 https://shop.test:18443/)
           echo "$out"
           [[ "$out" == "shop on "* ]]
           $B setup --undo
