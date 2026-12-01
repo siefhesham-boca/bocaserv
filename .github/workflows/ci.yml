@@ -43,7 +43,6 @@ jobs:
 
   # End-to-end on each OS: install real tools, serve a PHP site, run a database, query it.
   smoke:
-    needs: test
     timeout-minutes: 30
     strategy:
       fail-fast: false
