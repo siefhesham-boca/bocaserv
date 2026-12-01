@@ -201,6 +201,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(unix)] // Unix paths; the admin steps are macOS/Linux only for now
     fn validates_inputs() {
         let cert = Path::new(
             "/Users/me/Library/Application Support/BocaServ/caddy/pki/authorities/local/root.crt",
