@@ -71,6 +71,23 @@ jobs:
           if [ -z "$notes" ]; then echo "CHANGELOG.md has no section for $v"; exit 1; fi
           { echo 'body<<EOF_NOTES'; echo "$notes"; echo; echo 'Download the installer for your system from the assets below.'; echo 'EOF_NOTES'; } >> "$GITHUB_OUTPUT"
 
+      # Sign and notarize the macOS app once the Apple secrets exist (see SIGNING.md); without them the build
+      # stays unsigned. Only non-empty values are exported: Tauri treats a set-but-empty APPLE_CERTIFICATE as a key.
+      - name: macOS signing keys
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then echo "No Apple certificate in secrets: building unsigned."; exit 0; fi
+          for k in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            { echo "$k<<EOF_KEY"; printenv "$k"; echo "EOF_KEY"; } >> "$GITHUB_ENV"
+          done
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
