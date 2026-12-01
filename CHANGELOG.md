@@ -5,6 +5,16 @@ Each release's notes on GitHub are taken from its section here.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
+### Fixed
+- macOS: trusting the HTTPS certificate failed with "no user interaction was possible"; it is now trusted from your
+  own session (macOS shows its password dialog), and the root step is skipped when `/etc/resolver/test` is already set.
+- php, composer, node, npm and npx are put on your PATH automatically (when the app starts and when you install
+  PHP, Node or Composer) instead of asking you to edit your shell profile.
+- Windows: project folders were stored as `\\?\D:\…`, which broke serving sites; paths in the web server config now use `/`.
+- Checksum lists are fetched with one retry, and a missing checksum now shows what was received.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

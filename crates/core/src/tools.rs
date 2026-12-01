@@ -844,7 +844,10 @@ fn checksum_for(sums: &str, file: &str) -> Result<String> {
             let hash = parts.next()?;
             (parts.next()?.trim_start_matches('*') == file).then(|| hash.to_lowercase())
         })
-        .ok_or_else(|| anyhow!("no checksum published for {file}"))
+        .ok_or_else(|| {
+            let head: String = sums.chars().take(120).collect();
+            anyhow!("no checksum published for {file} (the checksum list starts with {head:?})")
+        })
 }
 
 fn verify(url: &str, want: &str, got: &str) -> Result<()> {
@@ -876,13 +879,17 @@ pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
         .with_context(|| format!("reading {url}"))
 }
 
+/// GET a small text file; one retry, since a dropped or odd response would otherwise fail a whole install.
 fn get_text(url: &str) -> Result<String> {
-    get(url)
-        .call()
-        .with_context(|| format!("GET {url}"))?
-        .body_mut()
-        .read_to_string()
-        .with_context(|| format!("reading {url}"))
+    let once = || -> Result<String> {
+        get(url)
+            .call()
+            .with_context(|| format!("GET {url}"))?
+            .body_mut()
+            .read_to_string()
+            .with_context(|| format!("reading {url}"))
+    };
+    once().or_else(|_| once())
 }
 
 /// Stream `url` into `dest`, returning its (sha256, sha512) hex digests. Retries dropped connections.

@@ -25,3 +25,13 @@ pub fn tool_dir(tool: &str) -> PathBuf {
 pub fn tmp() -> PathBuf {
     home().join("tmp")
 }
+
+/// `path.canonicalize()` without Windows' `\\?\` prefix, which Caddy, PHP and most tools do not understand.
+pub fn canonical(path: &std::path::Path) -> std::io::Result<PathBuf> {
+    let p = path.canonicalize()?;
+    let s = p.to_string_lossy();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => p,
+    })
+}

@@ -470,10 +470,10 @@ fn print_sites() -> Result<()> {
 
 /// Sync the current folder's .env with its site URL and print what changed.
 fn sync_env(dry_run: bool, db: Option<Tool>, mail: bool) -> Result<()> {
-    let cwd = std::env::current_dir()?.canonicalize()?;
+    let cwd = bocaserv_core::paths::canonical(&std::env::current_dir()?)?;
     let site = sites::list()?
         .into_iter()
-        .find(|s| s.path.canonicalize().is_ok_and(|p| p == cwd))
+        .find(|s| bocaserv_core::paths::canonical(&s.path).is_ok_and(|p| p == cwd))
         .ok_or_else(|| {
             anyhow::anyhow!("this folder is not a site yet (`boca link` or `boca park` its parent)")
         })?;

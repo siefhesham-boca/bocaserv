@@ -168,9 +168,7 @@ fn port_suffix(port: u16, default: u16) -> String {
 }
 
 pub fn park(dir: &Path) -> Result<()> {
-    let dir = dir
-        .canonicalize()
-        .with_context(|| format!("{} does not exist", dir.display()))?;
+    let dir = paths::canonical(dir).with_context(|| format!("{} does not exist", dir.display()))?;
     let mut cfg = load()?;
     if !cfg.parked.contains(&dir) {
         cfg.parked.push(dir);
@@ -180,7 +178,7 @@ pub fn park(dir: &Path) -> Result<()> {
 }
 
 pub fn unpark(dir: &Path) -> Result<()> {
-    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let dir = paths::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     let mut cfg = load()?;
     let before = cfg.parked.len();
     cfg.parked.retain(|p| p != &dir);
@@ -193,9 +191,7 @@ pub fn unpark(dir: &Path) -> Result<()> {
 
 /// Link `dir` as `name` (default: the folder name). Returns the site name.
 pub fn link(dir: &Path, name: Option<&str>) -> Result<String> {
-    let dir = dir
-        .canonicalize()
-        .with_context(|| format!("{} does not exist", dir.display()))?;
+    let dir = paths::canonical(dir).with_context(|| format!("{} does not exist", dir.display()))?;
     let folder = dir
         .file_name()
         .map(|f| f.to_string_lossy().to_string())
@@ -300,15 +296,15 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
         admin = admin_address(),
         http = cfg.http_port,
         https = cfg.https_port,
-        storage = home.join("caddy").display(),
-        log = run.join("caddy.log").display(),
+        storage = slashes(&home.join("caddy")),
+        log = slashes(&run.join("caddy.log")),
     );
     for s in sites {
         out += &format!(
             "\n{}.{} {{\n\troot * \"{}\"\n\tencode\n",
             s.name,
             cfg.tld,
-            s.root.display()
+            slashes(&s.root)
         );
         if let Some(v) = &s.php {
             out += &format!("\tphp_fastcgi \"{}\"\n", fastcgi_address(v));
@@ -503,6 +499,11 @@ fn reload_if_running() -> Result<()> {
         start()?;
     }
     Ok(())
+}
+
+/// Paths in the Caddyfile use `/`: a `\` there could be read as an escape, and Windows accepts `/` everywhere.
+fn slashes(p: &Path) -> String {
+    p.display().to_string().replace('\\', "/")
 }
 
 #[cfg(test)]
