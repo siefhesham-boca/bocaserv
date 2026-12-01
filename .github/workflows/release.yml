@@ -1,10 +1,19 @@
 name: Release
 
 # Push a tag like v0.2.0 (matching the workspace version in Cargo.toml) to build installers
-# for every platform and publish them as a GitHub release.
+# for every platform and publish them as a GitHub release. To rebuild an existing release,
+# run this workflow by hand with its tag.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, e.g. v0.1.1
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -14,9 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Both macOS builds run on the Intel pool (the Apple Silicon pool is often out of capacity);
+          # the arm64 one is cross-compiled.
+          - platform: macos-15-intel
             args: --target aarch64-apple-darwin
-          - platform: macos-latest
+          - platform: macos-15-intel
             args: --target x86_64-apple-darwin
           - platform: ubuntu-22.04
             args: ''
@@ -25,9 +36,11 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
 
       - name: Linux system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
@@ -40,7 +53,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: swatinem/rust-cache@v2
 
@@ -53,7 +66,7 @@ jobs:
         id: notes
         shell: bash
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${TAG#v}"
           notes=$(awk -v v="$v" 'index($0, "## [" v "]") == 1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md)
           if [ -z "$notes" ]; then echo "CHANGELOG.md has no section for $v"; exit 1; fi
           { echo 'body<<EOF_NOTES'; echo "$notes"; echo; echo 'Download the installer for your system from the assets below.'; echo 'EOF_NOTES'; } >> "$GITHUB_OUTPUT"
@@ -63,8 +76,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: app
-          tagName: ${{ github.ref_name }}
-          releaseName: BocaServ ${{ github.ref_name }}
+          tagName: ${{ env.TAG }}
+          releaseName: BocaServ ${{ env.TAG }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
@@ -86,4 +99,4 @@ jobs:
           esac
           src="$dir/boca"; [ "${{ runner.os }}" = Windows ] && src="$dir/boca.exe"
           cp "$src" "$name"
-          gh release upload "${{ github.ref_name }}" "$name" --clobber
+          gh release upload "$TAG" "$name" --clobber
