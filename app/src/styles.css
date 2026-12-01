@@ -37,7 +37,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .shell { display: grid; grid-template-columns: 200px 1fr; height: 100vh; }
 .sidebar { background: var(--sidebar); color: var(--sidebar-ink); padding: 18px 10px; display: flex; flex-direction: column; gap: 2px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: #fff; font-size: 16px; padding: 4px 10px 20px; }
-.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; }
+.logo { width: 30px; height: 30px; }
 .sidebar button { all: unset; cursor: pointer; padding: 8px 12px; border-radius: 6px; }
 .sidebar button:hover { background: #ffffff12; color: #fff; }
 .sidebar button.active { background: #ffffff1c; color: #fff; }

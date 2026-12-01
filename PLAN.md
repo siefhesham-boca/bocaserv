@@ -14,7 +14,7 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 | 6 | ✅ `.env` updater with backup, dry-run, diff | tests on sample .env files keep comments/order |
 | 7 | ✅ Doctor command | fresh-user path goes green |
 | 8 | ✅ GUI screens: Doctor, Tools, Sites, Services, Settings | the acceptance flows from SPEC work from the GUI |
-| 9 | Branding (name, logo, icon set, colours) + `.dmg` | installable app with icon |
+| 9 | ✅ Branding (name, logo, icon set, colours) + `.dmg` | installable app with icon |
 | 10 | Linux: pkexec, setcap, systemd-resolved, `.deb` / `.AppImage` | acceptance on Ubuntu |
 | 11 | Windows: UAC, hosts file, php-cgi, `.msi` | acceptance on Windows 11 |
 | 12 | Phase 2 services: MySQL, PostgreSQL, Redis, Mailpit; DB keys in `.env` | services start/stop from GUI and CLI |

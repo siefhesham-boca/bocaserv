@@ -31,4 +31,5 @@ Each release's notes on GitHub are taken from its section here.
   extensions and rebuild), **Sites** (start/stop, add a project or park a folder with a folder picker, per-site PHP version,
   open in browser, `.env` sync with a preview), **Settings** (domain ending, ports, parked folders, data folder).
   The app binary also acts as shim, DNS responder and admin helper, so it works without the CLI installed.
+- BocaServ logo and icon set (macOS, Windows, Linux), used in the app, the installers and the README.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

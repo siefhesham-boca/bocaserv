@@ -1,4 +1,5 @@
 import { useState } from "react";
+import logo from "./logo.svg";
 import Doctor from "./pages/Doctor";
 import Tools from "./pages/Tools";
 import Sites from "./pages/Sites";
@@ -13,9 +14,7 @@ function App() {
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
         <div className="brand">
-          <span className="logo" aria-hidden>
-            B
-          </span>
+          <img className="logo" src={logo} alt="" />
           BocaServ
         </div>
         {(Object.keys(PAGES) as PageKey[]).map((key) => (

@@ -1,3 +1,5 @@
+<p align="center"><img src="brand/logo.svg" width="96" alt=""></p>
+
 # BocaServ
 
 Open-source local development environment for PHP and Node projects on macOS, Linux and Windows.
