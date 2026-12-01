@@ -62,9 +62,10 @@ pub fn checks() -> Vec<Check> {
     }
 
     let bin = shims::bin_dir();
-    let on_path =
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|d| d == bin);
-    let shims_exist = shims::NAMES.iter().all(|n| bin.join(n).exists());
+    let on_path = shims::on_path();
+    let shims_exist = shims::NAMES
+        .iter()
+        .all(|n| bin.join(crate::proc::exe(n)).exists());
     out.push(Check {
         name: "Shims on PATH".into(),
         ok: on_path && shims_exist,
@@ -196,11 +197,11 @@ pub fn fix_all(exe: &std::path::Path) -> anyhow::Result<Vec<String>> {
                 tools::install(tool, "latest")?
             )),
             Some(Fix::Shims) => {
-                let dir = shims::install(exe)?;
-                log.push(format!(
-                    "Shims created; add to your shell profile: export PATH=\"{}:$PATH\"",
-                    dir.display()
-                ));
+                for where_ in shims::ensure(exe)? {
+                    log.push(format!(
+                        "php, composer, node, npm and npx added to {where_} (open a new terminal)"
+                    ));
+                }
             }
             Some(Fix::Setup) => setup = true,
             Some(Fix::Manual(what)) => log.push(format!("{}: {what}", c.name)),

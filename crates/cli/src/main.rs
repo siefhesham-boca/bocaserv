@@ -217,6 +217,11 @@ fn run(command: Command) -> Result<()> {
             }
             println!("Installing {tool} {version}…");
             let v = tools::install(tool, &version)?;
+            for where_ in shims::ensure_if_needed(&std::env::current_exe()?)? {
+                println!(
+                    "php, composer, node, npm and npx added to {where_} (open a new terminal)"
+                );
+            }
             println!("{tool} {v} installed");
         }
         Command::Uninstall { tool, version } => {
@@ -398,13 +403,10 @@ fn run(command: Command) -> Result<()> {
             println!("{key} = {value}");
         }
         Command::Shims => {
-            let dir = shims::install(&std::env::current_exe()?)?;
-            println!("Shims created in {}", dir.display());
-            if !std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                .any(|p| p == dir)
-            {
-                println!("Add them to your PATH (before other php/node), e.g. in ~/.zshrc:");
-                println!("  export PATH=\"{}:$PATH\"", dir.display());
+            let added = shims::ensure(&std::env::current_exe()?)?;
+            println!("Shims ready in {}", shims::bin_dir().display());
+            for where_ in added {
+                println!("Added to {where_}; open a new terminal to use them");
             }
         }
         Command::Php {

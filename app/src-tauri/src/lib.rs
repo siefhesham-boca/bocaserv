@@ -55,7 +55,12 @@ async fn tools_available(tool: Tool) -> Res<Vec<String>> {
 
 #[tauri::command]
 async fn tool_install(tool: Tool, spec: String) -> Res<String> {
-    blocking(move || tools::install(tool, &spec)).await
+    blocking(move || {
+        let v = tools::install(tool, &spec)?;
+        bocaserv_core::shims::ensure_if_needed(&exe()?)?;
+        Ok(v)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -242,6 +247,10 @@ pub fn run() {
         ])
         .setup(|app| {
             tray(app)?;
+            // Keep php/composer/node/npm/npx working in terminals without any manual step.
+            if let Ok(exe) = exe() {
+                let _ = bocaserv_core::shims::ensure_if_needed(&exe);
+            }
             Ok(())
         })
         // Closing the window keeps BocaServ in the menu bar, like other local-server apps; Quit is in the tray menu.

@@ -558,7 +558,12 @@ mod tests {
         let c = caddyfile(&cfg, &sites);
         assert!(c.contains("https_port 8443"));
         assert!(c.contains("app.test {\n\troot * \"/x/my app/public\""));
-        assert!(c.contains("php_fastcgi \"unix/") && c.contains("php-8.4.1.sock\""));
+        let addr = if cfg!(windows) {
+            "php_fastcgi \"127.0.0.1:".to_string()
+        } else {
+            "php-8.4.1.sock\"".to_string()
+        };
+        assert!(c.contains(&addr), "PHP route in:\n{c}");
         let docs = &c[c.find("docs.test").unwrap()..];
         assert!(!docs.contains("php_fastcgi"));
     }
