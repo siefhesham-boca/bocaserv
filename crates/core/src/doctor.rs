@@ -35,13 +35,19 @@ pub enum Fix {
 pub fn checks() -> Vec<Check> {
     let mut out = Vec::new();
     let p = platform();
-    let supported = matches!(p.os, Os::Macos | Os::Linux) && matches!(p.arch, "aarch64" | "x86_64");
+    // Windows PHP builds are x64 only.
+    let supported = match p.os {
+        Os::Macos | Os::Linux => matches!(p.arch, "aarch64" | "x86_64"),
+        Os::Windows => p.arch == "x86_64",
+    };
     out.push(Check {
         name: "System".into(),
         ok: supported,
         detail: format!("{} {}", p.os, p.arch),
         fix: (!supported).then(|| {
-            Fix::Manual("BocaServ supports macOS and Linux (x86_64, arm64) for now".into())
+            Fix::Manual(
+                "BocaServ supports macOS and Linux (x86_64, arm64) and Windows (x64)".into(),
+            )
         }),
         required: true,
     });

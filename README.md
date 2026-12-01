@@ -32,7 +32,7 @@ The one-time admin setup (Settings → Fix all, or `boca setup`) asks for your p
 points `.test` at BocaServ through systemd-resolved, adds BocaServ's certificate to the system CA store
 (Debian/Ubuntu and Fedora), and lets Caddy use ports 80/443 (`setcap`). Redis and custom PHP extensions are
 compiled on your machine, so install `build-essential` (Debian/Ubuntu) or "Development Tools" (Fedora).
-PostgreSQL needs glibc 2.36 or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+).
+On systems older than glibc 2.36 (e.g. Ubuntu 22.04), PostgreSQL is built from its official source the first time you install it (a few minutes).
 
 ### Windows
 

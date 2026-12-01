@@ -41,7 +41,7 @@ export default function Settings() {
           <button
             className="btn primary"
             disabled={!fixable || !!action.busy}
-            onClick={() => action.run("fix", "Fixing… macOS may ask for your password once", async () => (setLog(await api.doctorFix()), reloadChecks()))}
+            onClick={() => action.run("fix", "Fixing… your system may ask for your password once", async () => (setLog(await api.doctorFix()), reloadChecks()))}
           >
             Fix all
           </button>
@@ -118,7 +118,7 @@ export default function Settings() {
             <code className="grow">{dir}</code>
             {dir && (
               <button className="btn sm" onClick={() => revealItemInDir(dir)}>
-                Show in Finder
+                Show in folder
               </button>
             )}
           </div>

@@ -102,7 +102,7 @@ export default function Sites({ tick }: { tick: number }) {
               label={`More for ${s.name}`}
               items={[
                 { label: "Connect database and mail…", onSelect: () => setEnvFor(s) },
-                { label: "Show in Finder", onSelect: () => revealItemInDir(s.path) },
+                { label: "Show in folder", onSelect: () => revealItemInDir(s.path) },
                 "divider",
                 { label: "Remove site", danger: true, onSelect: () => remove(s) },
               ]}

@@ -218,6 +218,7 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
                 Unpack::TarGz { strip } => extract_tar_gz(&file, &staging, strip)?,
                 Unpack::File(name) => fs::rename(&file, staging.join(name))?,
                 Unpack::Source => build_redis(&file, &staging)?,
+                Unpack::PostgresSource => build_postgres(&file, &staging)?,
                 Unpack::MacZip => unzip_mac(&file, &staging)?,
                 Unpack::Zip { strip } => extract_zip(&file, &staging, strip)?,
             }
@@ -304,6 +305,8 @@ enum Unpack {
     File(&'static str),
     /// Redis source: compiled on this machine (no official binaries exist).
     Source,
+    /// PostgreSQL source: compiled on Linux systems too old for the prebuilt binaries.
+    PostgresSource,
     /// A macOS .zip holding an .app bundle (extracted with the system's ditto).
     MacZip,
     /// A .zip (Windows builds), dropping the first `strip` path components.
@@ -466,6 +469,60 @@ fn gh_tags(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
 }
 
 /// Extract the Redis source tarball, build it, keep only the binaries in `dest/bin`.
+/// Build PostgreSQL from its source tarball into `dest` (bin, lib, share: a relocatable install).
+/// Built without ICU, readline and zlib so it only needs a C compiler and make (build-essential).
+fn build_postgres(archive: &Path, dest: &Path) -> Result<()> {
+    let src = std::env::temp_dir().join(format!("bocaserv-postgres-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&src);
+    extract_tar_gz(archive, &src, 1)?;
+    let prefix = src.join("install");
+    let jobs = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .to_string();
+    let prefix_arg = format!("--prefix={}", prefix.display());
+    let steps: [(&str, Vec<&str>); 3] = [
+        (
+            "./configure",
+            vec![
+                &prefix_arg,
+                "--without-icu",
+                "--without-readline",
+                "--without-zlib",
+            ],
+        ),
+        ("make", vec!["-j", &jobs]),
+        ("make", vec!["install"]),
+    ];
+    for (program, args) in steps {
+        let out = std::process::Command::new(program)
+            .args(&args)
+            .current_dir(&src)
+            .output()
+            .context("building PostgreSQL (needs build-essential: a C compiler and make)")?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).to_string();
+            let _ = fs::remove_dir_all(&src);
+            let tail: Vec<&str> = err.lines().rev().take(15).collect();
+            bail!(
+                "building PostgreSQL failed at `{program} {}`:\n{}",
+                args.join(" "),
+                tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+            );
+        }
+    }
+    fs::create_dir_all(dest)?;
+    let status = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(prefix.join("."))
+        .arg(dest)
+        .status()?;
+    if !status.success() {
+        bail!("copying the PostgreSQL build failed");
+    }
+    fs::remove_dir_all(&src)?;
+    Ok(())
+}
+
 fn build_redis(archive: &Path, dest: &Path) -> Result<()> {
     // Redis's Makefiles break on paths with spaces (the macOS data folder has one), so build in the system temp folder.
     let src = std::env::temp_dir().join(format!("bocaserv-redis-{}", std::process::id()));
@@ -770,10 +827,19 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
             checksum: Checksum::None,
             unpack: Unpack::TarGz { strip: 0 },
         }],
+        // theseus's Linux builds need glibc 2.36; older systems (Ubuntu 22.04, Debian 11, RHEL 9) build the official source.
+        Tool::Postgres if os == "unknown-linux-gnu" && !glibc_at_least(2, 36) => {
+            let pg = version.split('.').take(2).collect::<Vec<_>>().join(".");
+            let file = format!("postgresql-{pg}.tar.gz");
+            let url = format!("https://ftp.postgresql.org/pub/source/v{pg}/{file}");
+            let sum = get_text(&format!("{url}.sha256"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha256(checksum_for(&sum, &file)?),
+                url,
+                unpack: Unpack::PostgresSource,
+            }]
+        }
         Tool::Postgres => {
-            if os == "unknown-linux-gnu" {
-                check_glibc(2, 36, "PostgreSQL")?;
-            }
             let url = format!(
                 "https://github.com/theseus-rs/postgresql-binaries/releases/download/{version}/postgresql-{version}-{arch}-{os}.tar.gz"
             );
@@ -922,21 +988,14 @@ pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
 
 /// GET a small text file; one retry, since a dropped or odd response would otherwise fail a whole install.
 /// Prebuilt Linux binaries that need a newer glibc fail only when run; say so before downloading.
-fn check_glibc(major: u32, minor: u32, what: &str) -> Result<()> {
-    let out = std::process::Command::new("getconf")
+fn glibc_at_least(major: u32, minor: u32) -> bool {
+    let text = std::process::Command::new("getconf")
         .arg("GNU_LIBC_VERSION")
-        .output();
-    let text = out
+        .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
         .unwrap_or_default();
-    match glibc_version(&text) {
-        Some(v) if v < (major, minor) => bail!(
-            "{what} needs glibc {major}.{minor} or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+); this system has {}.{}",
-            v.0,
-            v.1
-        ),
-        _ => Ok(()), // newer, or not glibc / unknown: let it try
-    }
+    // Not glibc, or unknown: assume new enough.
+    glibc_version(&text).is_none_or(|v| v >= (major, minor))
 }
 
 /// "glibc 2.35" -> (2, 35)

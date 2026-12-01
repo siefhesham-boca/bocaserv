@@ -49,7 +49,7 @@ function App() {
           </button>
         ))}
         <div className="foot">
-          <span className="muted">Closing the window keeps BocaServ running in the menu bar.</span>
+          <span className="muted">Closing the window keeps BocaServ running in the menu bar (system tray on Windows and Linux).</span>
         </div>
       </nav>
       <main>

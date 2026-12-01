@@ -42,7 +42,7 @@ export function InstallModal({ tool, installed, action, onClose, onDone }: { too
         }
       >
         <p className="muted">
-          MySQL's site only lets browsers download it. On mysql.com pick macOS, then the “Compressed TAR Archive” for your Mac (ARM 64-bit on Apple Silicon), download it, and choose that file here.
+          MySQL’s site only lets browsers download it. On mysql.com pick your system and download the archive (macOS: “Compressed TAR Archive”, ARM 64-bit on Apple Silicon; Linux: the generic glibc “.tar.xz”; Windows: “ZIP Archive”), then choose that file here.
         </p>
       </Modal>
     );

@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-15-intel, ubuntu-24.04, windows-latest]
+        platform: [macos-15-intel, ubuntu-24.04, ubuntu-22.04, windows-latest]
     runs-on: ${{ matrix.platform }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

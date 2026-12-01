@@ -6,8 +6,12 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- **Windows:** Settings said "macOS may ask for your password once", and the System check said BocaServ only supports macOS and Linux. Both now describe Windows correctly.
+- Texts that only described the Mac ("Show in Finder", the menu bar, the MySQL download hint) now fit every system.
 
 ### Updates
+- **Linux:** PostgreSQL now works on systems older than glibc 2.36 (Ubuntu 22.04, Debian 11, RHEL 9). There it is built from the official PostgreSQL source (checksum-verified), like Redis; it needs `build-essential`.
+- Releases: both Mac installers (Apple Silicon and Intel) are built on GitHub's Intel Mac machines, which are reliably available.
 - **Windows:** `.test` names resolve through BocaServ's DNS (an NRPT rule added once by the admin setup) instead of the `hosts` file, so sites you add later work without running the setup again. The old `hosts` block is removed.
 
 ### New
