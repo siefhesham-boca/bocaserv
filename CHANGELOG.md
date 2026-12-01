@@ -1,35 +1,39 @@
 # Changelog
 
 All notable changes to BocaServ. Versions follow [Semantic Versioning](https://semver.org).
-Each release's notes on GitHub are taken from its section here.
+Each release's notes on GitHub are taken from its section here, grouped as Fixes, Updates and New.
 
 ## [Unreleased]
 
-### Added
-- Windows: Redis, from redis-windows (the official source built for Windows; checksum from GitHub). PHP's `redis`
-  extension is switched on by default.
-- Windows: any PECL extension (xdebug, apcu, imagick, …), downloaded from PECL's official Windows builds when you add it.
+### Fixes
 
-### Changed
-- Windows: `.test` names resolve through BocaServ's DNS (an NRPT rule added by the admin setup) instead of the
-  `hosts` file, so sites added later work without running the setup again. The old `hosts` block is removed.
+### Updates
+- **Windows:** `.test` names resolve through BocaServ's DNS (an NRPT rule added once by the admin setup) instead of the `hosts` file, so sites you add later work without running the setup again. The old `hosts` block is removed.
+
+### New
+- **Windows:** Redis, from redis-windows (the official source built for Windows; checksum from GitHub).
+- **Windows:** PHP's `redis` extension is switched on by default.
+- **Windows:** any PECL extension (xdebug, apcu, imagick, …), downloaded from PECL's official Windows builds when you add it.
 
 ## [0.1.1] - 2026-12-01
 
-### Fixed
-- macOS: trusting the HTTPS certificate failed with "no user interaction was possible"; it is now trusted from your
-  own session (macOS shows its password dialog), and the root step is skipped when `/etc/resolver/test` is already set.
-- php, composer, node, npm and npx are put on your PATH automatically (when the app starts and when you install
-  PHP, Node or Composer) instead of asking you to edit your shell profile.
-- Windows: project folders were stored as `\\?\D:\…`, which broke serving sites; paths in the web server config now use `/`.
-- Checksum lists are fetched with one retry, and a missing checksum now shows what was received.
-- Windows: `boca service start postgres` never returned (the server kept the command's output pipe open).
-- Linux: installing PostgreSQL on a system older than glibc 2.36 (e.g. Ubuntu 22.04) now says so up front instead
-  of failing when the database starts.
+### Fixes
+- **macOS:** trusting the HTTPS certificate failed with "no user interaction was possible". It is now trusted from your own session (macOS shows its password dialog).
+- **macOS:** the admin step is skipped when `/etc/resolver/test` is already set, so there's no extra password prompt.
+- **Windows:** sites didn't serve, because project folders were stored as `\\?\D:\…`. Paths in the web server config now use `/`.
+- **Windows:** `boca service start postgres` never returned (the server kept the command's output open).
+- Downloads: checksum lists are fetched with one retry, and a missing checksum now shows what was received.
+
+### Updates
+- **Linux:** installing PostgreSQL on a system older than glibc 2.36 (e.g. Ubuntu 22.04) now says so up front instead of failing when the database starts.
+- The automated tests now cover macOS, Ubuntu 24.04 and Windows end to end, and a stuck step fails after 30 minutes instead of hanging.
+
+### New
+- `php`, `composer`, `node`, `npm` and `npx` are put on your PATH automatically, when the app starts and when you install PHP, Node or Composer. No manual shell profile edit.
 
 ### Known limitations
-- PostgreSQL on Linux needs glibc 2.36 or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+); its builds don't run on
-  Ubuntu 22.04.
+- PostgreSQL on Linux needs glibc 2.36 or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+).
+- The apps are not code-signed yet: on macOS, right-click → Open the first time; on Windows, SmartScreen → "Run anyway".
 
 ## [0.1.0] - 2026-12-01
 
