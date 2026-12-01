@@ -38,11 +38,13 @@ PostgreSQL needs glibc 2.36 or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+).
 
 1. Download `BocaServ_<version>_x64-setup.exe` (or the `.msi`) and run it.
 2. SmartScreen may warn about an unknown publisher (the app is not signed yet): click **More info**, then **Run anyway**.
-3. The one-time admin setup shows the normal UAC prompt. It trusts BocaServ's certificate and adds your sites to the
-   `hosts` file (run it again after adding sites; Doctor tells you when).
+3. The one-time admin setup shows the normal UAC prompt. It trusts BocaServ's certificate and adds a DNS rule (NRPT)
+   that sends `.test` to BocaServ, so every site you add later works right away.
 
-Windows notes: PHP comes from windows.php.net with the common extensions switched on in its `php.ini`
-(extensions are switched on and off, not compiled). Redis has no official Windows build, so it is not offered there.
+Windows notes: PHP comes from windows.php.net with the common extensions (and `redis`) switched on in its `php.ini`.
+Extensions PHP doesn't ship (xdebug, apcu, imagick, …) are downloaded from PECL's official Windows builds when you add
+them. Redis comes from [redis-windows](https://github.com/redis-windows/redis-windows), which builds the official
+source for Windows (x64).
 
 ### The `boca` command line
 

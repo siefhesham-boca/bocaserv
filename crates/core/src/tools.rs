@@ -154,6 +154,10 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
                 .filter(|v| v.split('.').count() == 3 && version_key(v) >= vec![8, 0, 30])
                 .collect()
         }
+        Tool::Redis if platform().os == Os::Windows => {
+            os_arch(tool)?;
+            gh_tags(REDIS_WINDOWS, "", 1)?
+        }
         // The official hash list doubles as the release list.
         Tool::Redis => get_text(REDIS_HASHES)?
             .lines()
@@ -221,10 +225,16 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
         }
         if tool == Tool::Php && platform().os == Os::Windows {
             // Windows PHP ships its extensions as DLLs, all off: write a php.ini that turns on the common ones.
-            crate::php_ext::windows_write_ini(
-                &staging,
-                &crate::php_ext::WINDOWS_DEFAULT_EXTS.map(String::from),
-            )?;
+            // redis isn't shipped with PHP: fetch it from PECL like the other platforms' builds include it
+            // (best effort: without it PHP still installs, and it can be added later).
+            if let Err(e) = crate::php_ext::pecl_fetch(&staging, &version, "redis") {
+                eprintln!("note: the redis extension was not added ({e:#})");
+            }
+            let mut exts = crate::php_ext::WINDOWS_DEFAULT_EXTS
+                .map(String::from)
+                .to_vec();
+            exts.push("redis".into());
+            crate::php_ext::windows_write_ini(&staging, &exts)?;
         } else if tool == Tool::Php {
             // Record what the prebuilt "common" build contains, so extensions can be added/removed later.
             let exts: Vec<String> = get_json(&format!("{PHP_BASE}/build-extensions.json"))?;
@@ -262,7 +272,7 @@ pub fn resolve(spec: &str, versions: &[String]) -> Option<String> {
         .cloned()
 }
 
-fn version_key(v: &str) -> Vec<u64> {
+pub(crate) fn version_key(v: &str) -> Vec<u64> {
     v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
@@ -270,7 +280,7 @@ fn sort_versions(v: &mut [String]) {
     v.sort_by_key(|a| version_key(a));
 }
 
-fn is_stable(v: &str) -> bool {
+pub(crate) fn is_stable(v: &str) -> bool {
     !v.is_empty()
         && v.split('.')
             .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
@@ -526,9 +536,8 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Mysql => ("winx64", "x64"),
             Tool::Heidisql => ("win64", "x64"),
             Tool::Composer => ("", ""),
-            Tool::Redis => {
-                bail!("Redis has no official Windows build; use it through WSL, or Memurai")
-            }
+            Tool::Redis if arm => bail!("Redis for Windows is built for x64 only"),
+            Tool::Redis => ("Windows", "x64"),
         });
     }
     let arm = match p.arch {
@@ -635,6 +644,18 @@ fn windows_artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
         Tool::Mysql => bail!(
             "MySQL's download site only serves web browsers. Download MySQL {version} from {MYSQL_PAGE} (Microsoft Windows, ZIP Archive), then run `boca install mysql --file <downloaded file>`"
         ),
+        // Redis has no official Windows binaries; redis-windows builds the official source in GitHub Actions
+        // and GitHub records each file's sha256.
+        Tool::Redis => {
+            let file = format!("Redis-{version}-{os}-{arch}-msys2.zip");
+            vec![Artifact {
+                checksum: Checksum::Sha256(gh_asset_sha256(REDIS_WINDOWS, version, &file)?),
+                url: format!(
+                    "https://github.com/{REDIS_WINDOWS}/releases/download/{version}/{file}"
+                ),
+                unpack: Unpack::Zip { strip: 1 },
+            }]
+        }
         // Composer and PostgreSQL (tar.gz) use the same artifacts as macOS/Linux.
         _ => return artifacts_unix(tool, version),
     })
@@ -808,6 +829,23 @@ struct GhTag {
     name: String,
 }
 
+const REDIS_WINDOWS: &str = "redis-windows/redis-windows";
+
+/// The sha256 GitHub records for release asset `file` (the API's `digest`, "sha256:<hex>").
+fn gh_asset_sha256(repo: &str, tag: &str, file: &str) -> Result<String> {
+    let release: serde_json::Value = get_json(&format!(
+        "https://api.github.com/repos/{repo}/releases/tags/{tag}"
+    ))?;
+    release["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"] == file)
+        .and_then(|a| a["digest"].as_str()?.strip_prefix("sha256:"))
+        .map(str::to_lowercase)
+        .ok_or_else(|| anyhow!("no checksum recorded for {file} in {repo} {tag}"))
+}
+
 #[derive(Deserialize)]
 struct ComposerVersions {
     stable: Vec<ComposerVersion>,
@@ -908,7 +946,7 @@ fn glibc_version(text: &str) -> Option<(u32, u32)> {
     Some((maj.parse().ok()?, min.parse().ok()?))
 }
 
-fn get_text(url: &str) -> Result<String> {
+pub(crate) fn get_text(url: &str) -> Result<String> {
     let once = || -> Result<String> {
         get(url)
             .call()

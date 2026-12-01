@@ -5,6 +5,15 @@ Each release's notes on GitHub are taken from its section here.
 
 ## [Unreleased]
 
+### Added
+- Windows: Redis, from redis-windows (the official source built for Windows; checksum from GitHub). PHP's `redis`
+  extension is switched on by default.
+- Windows: any PECL extension (xdebug, apcu, imagick, …), downloaded from PECL's official Windows builds when you add it.
+
+### Changed
+- Windows: `.test` names resolve through BocaServ's DNS (an NRPT rule added by the admin setup) instead of the
+  `hosts` file, so sites added later work without running the setup again. The old `hosts` block is removed.
+
 ## [0.1.1] - 2026-12-01
 
 ### Fixed

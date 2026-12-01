@@ -84,15 +84,7 @@ pub fn checks() -> Vec<Check> {
             .to_socket_addrs()
             .is_ok_and(|mut a| a.any(|a| a.ip().is_loopback()))
     };
-    let resolves = if p.os == Os::Windows {
-        // Windows uses the hosts file, so check every site's name (they are added by the admin setup).
-        sites::list()
-            .unwrap_or_default()
-            .iter()
-            .all(|s| local(&format!("{}.{}", s.name, cfg.tld)))
-    } else {
-        local(&format!("bocaserv-doctor.{}", cfg.tld))
-    };
+    let resolves = local(&format!("bocaserv-doctor.{}", cfg.tld));
     out.push(Check {
         name: format!(".{} domains", cfg.tld),
         ok: resolves,

@@ -94,6 +94,29 @@ jobs:
           [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18025/) == 200 ]]
           $B service stop postgres
           $B service stop mailpit
+      - name: "Windows: Redis, PECL extensions, .test DNS"
+        if: runner.os == 'Windows'
+        run: |
+          B="$PWD/target/debug/boca"
+          php="$BOCASERV_HOME/bin/php"
+          cd "$RUNNER_TEMP/sites/shop"
+          "$php" -m | grep -qiw redis
+          $B php ext add apcu
+          "$php" -m | grep -qiw apcu
+          $B install redis
+          $B config redis-port 16379
+          $B service start redis
+          sleep 2
+          [[ $("$BOCASERV_HOME"/tools/redis/*/redis-cli.exe -p 16379 ping | tr -d '\r') == PONG ]]
+          $B service stop redis
+          $B start
+          $B setup
+          sleep 2
+          out=$(/c/Windows/System32/curl.exe -s --max-time 20 https://shop.test:18443/)
+          echo "$out"
+          [[ "$out" == "shop on "* ]]
+          $B setup --undo
+          $B stop
       - name: Logs on failure
         if: failure()
         run: find "$BOCASERV_HOME/run" -name '*.log' -exec sh -c 'echo "== $1"; tail -40 "$1"' _ {} \; || true

@@ -22,11 +22,15 @@ const EXT_CATALOGUE: &str =
 /// Extensions a custom build can include on this OS, sorted.
 pub fn available() -> Result<Vec<String>> {
     if platform().os == Os::Windows {
-        // Windows: the php_<name>.dll files that ship in the newest installed PHP's ext folder.
+        // Windows: the php_<name>.dll files in the newest installed PHP's ext folder, plus PECL's Windows builds.
         let v = tools::installed(Tool::Php)?
             .pop()
             .ok_or_else(|| anyhow!("no PHP installed"))?;
-        return windows_dlls(&paths::tool_dir("php").join(v));
+        let mut all = windows_dlls(&paths::tool_dir("php").join(v))?;
+        all.extend(pecl_names().unwrap_or_default());
+        all.sort();
+        all.dedup();
+        return Ok(all);
     }
     let os_key = match platform().os {
         Os::Macos => "Darwin",
@@ -64,8 +68,14 @@ pub fn installed(version: &str) -> Result<Vec<String>> {
 /// A running php-fpm keeps the old binary until it restarts.
 pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     if platform().os == Os::Windows {
-        // Windows extensions are DLLs: switching them is a php.ini change, no build. Restart PHP to apply.
-        windows_write_ini(&php_dir(version)?, exts)?;
+        // Windows extensions are DLLs: ones PHP doesn't ship come from PECL, then switching them is a php.ini change,
+        // no build. Restart PHP to apply.
+        let dir = php_dir(version)?;
+        let have = windows_dlls(&dir).unwrap_or_default();
+        for e in exts.iter().filter(|e| !have.contains(e)) {
+            pecl_fetch(&dir, version, e)?;
+        }
+        windows_write_ini(&dir, exts)?;
         return Ok(version.to_string());
     }
     if exts.is_empty() {
@@ -279,6 +289,80 @@ pub const WINDOWS_DEFAULT_EXTS: [&str; 15] = [
     "zip",
 ];
 
+/// The official PECL builds for Windows (one folder per extension, then per version).
+const PECL_WINDOWS: &str = "https://downloads.php.net/~windows/pecl/releases";
+
+/// The `href="<name>/"` folder names in a PECL directory listing.
+fn listing_dirs(html: &str) -> Vec<String> {
+    html.split("href=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next()?.strip_suffix('/'))
+        .filter(|n| !n.is_empty() && !n.starts_with('.') && !n.contains('/'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The PECL zip for PHP `php_version` (NTS x64): PHP 8.4+ is built with Visual Studio 2022 (vs17), 8.0–8.3 with vs16.
+fn pecl_zip_name(ext: &str, ext_version: &str, php_version: &str) -> String {
+    let minor: Vec<u64> = tools::version_key(php_version)
+        .into_iter()
+        .take(2)
+        .collect();
+    let vs = if minor >= vec![8, 4] { "vs17" } else { "vs16" };
+    format!(
+        "php_{ext}-{ext_version}-{}.{}-nts-{vs}-x64.zip",
+        minor[0], minor[1]
+    )
+}
+
+/// Extensions with Windows builds on PECL (whether one exists for a given PHP is checked when it is added).
+fn pecl_names() -> Result<Vec<String>> {
+    Ok(listing_dirs(&tools::get_text(&format!("{PECL_WINDOWS}/"))?))
+}
+
+/// Download the newest stable PECL build of `ext` for this PHP into `php_dir`: php_<ext>.dll into `ext/`,
+/// any DLLs it depends on next to php.exe (where Windows looks for them).
+// shortcut: PECL publishes no checksums for these zips; HTTPS from downloads.php.net only.
+pub fn pecl_fetch(php_dir: &Path, php_version: &str, ext: &str) -> Result<()> {
+    let base = format!("{PECL_WINDOWS}/{ext}");
+    let mut versions: Vec<String> = listing_dirs(&tools::get_text(&format!("{base}/"))?)
+        .into_iter()
+        .filter(|v| tools::is_stable(v))
+        .collect();
+    versions.sort_by_key(|v| std::cmp::Reverse(tools::version_key(v)));
+    for v in versions.iter().take(5) {
+        let file = pecl_zip_name(ext, v, php_version);
+        if !tools::get_text(&format!("{base}/{v}/"))?.contains(&file) {
+            continue;
+        }
+        let work = paths::tmp().join(format!("pecl-{ext}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work)?;
+        let zip = work.join(&file);
+        tools::download(&format!("{base}/{v}/{file}"), &zip)?;
+        let unpacked = work.join("files");
+        tools::extract_zip(&zip, &unpacked, 0)?;
+        for e in fs::read_dir(&unpacked)?.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if !name.to_lowercase().ends_with(".dll") {
+                continue;
+            }
+            let dest = if name.starts_with("php_") {
+                php_dir.join("ext").join(&name)
+            } else {
+                php_dir.join(&name)
+            };
+            fs::copy(e.path(), dest)?;
+        }
+        let _ = fs::remove_dir_all(&work);
+        if !php_dir.join("ext").join(format!("php_{ext}.dll")).is_file() {
+            bail!("the PECL build of {ext} {v} has no php_{ext}.dll");
+        }
+        return Ok(());
+    }
+    bail!("no Windows build of '{ext}' for PHP {php_version} on PECL")
+}
+
 /// Names of the php_<name>.dll files in `<php dir>/ext`.
 fn windows_dlls(php_dir: &Path) -> Result<Vec<String>> {
     let mut out: Vec<String> = fs::read_dir(php_dir.join("ext"))?
@@ -304,7 +388,13 @@ pub fn windows_write_ini(php_dir: &Path, exts: &[String]) -> Result<()> {
     ini += &base;
     ini += "\n\n[BocaServ]\nextension_dir = \"ext\"\n";
     for e in &on {
-        ini += &format!("extension={e}\n");
+        // xdebug hooks into the engine, so it loads as a zend_extension.
+        let kind = if e.as_str() == "xdebug" {
+            "zend_extension"
+        } else {
+            "extension"
+        };
+        ini += &format!("{kind}={e}\n");
     }
     // opcache is a zend_extension and in every build.
     ini += "zend_extension=opcache\n";
@@ -316,6 +406,20 @@ pub fn windows_write_ini(php_dir: &Path, exts: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pecl_listing_and_zip_names() {
+        let html = r#"<a href="../">..</a> <a href="6.2.0/">6.2.0/</a> <a href="6.4.0RC1/">x</a> <a href="php_redis-6.2.0-8.4-nts-vs17-x64.zip">z</a>"#;
+        assert_eq!(listing_dirs(html), ["6.2.0", "6.4.0RC1"]);
+        assert_eq!(
+            pecl_zip_name("redis", "6.3.0", "8.4.23"),
+            "php_redis-6.3.0-8.4-nts-vs17-x64.zip"
+        );
+        assert_eq!(
+            pecl_zip_name("xdebug", "3.4.0", "8.3.30"),
+            "php_xdebug-3.4.0-8.3-nts-vs16-x64.zip"
+        );
+    }
 
     #[test]
     fn swap_replaces_and_cleans_up() {

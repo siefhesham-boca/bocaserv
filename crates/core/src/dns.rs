@@ -1,11 +1,14 @@
 //! A tiny DNS responder: every name under the site TLD (and the TLD itself) resolves to this machine.
-//! The OS is pointed at it for that TLD only (macOS: /etc/resolver/<tld>), so no hosts-file edits.
+//! The OS is pointed at it for that TLD only (macOS: /etc/resolver/<tld>, Linux: systemd-resolved,
+//! Windows: an NRPT rule), so no hosts-file edits.
 
 use std::net::UdpSocket;
 
 use anyhow::Result;
 
-pub const PORT: u16 = 53535;
+/// Windows' NRPT rules name a DNS server but not a port, so there it listens on the standard port 53
+/// (no admin needed to bind it on Windows).
+pub const PORT: u16 = if cfg!(windows) { 53 } else { 53535 };
 
 /// Serve forever on 127.0.0.1:`port`.
 pub fn serve(tld: &str, port: u16) -> Result<()> {

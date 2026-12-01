@@ -162,7 +162,7 @@ fn mac_trust(action: &str) -> Result<()> {
     Ok(())
 }
 
-/// Windows: UAC prompt via PowerShell, .test names in the hosts file, the CA in the machine's Root store.
+/// Windows: UAC prompt via PowerShell, an NRPT rule sending .test to the DNS responder, the CA in the machine's Root store.
 mod windows {
     use super::*;
 
@@ -224,22 +224,39 @@ mod windows {
         out.join("\r\n") + "\r\n"
     }
 
+    /// PowerShell that removes BocaServ's NRPT rules and, for setup, sends `.<tld>` to the DNS responder.
+    pub fn nrpt_script(action: &str, tld: &str) -> String {
+        let mut s = format!(
+            "Get-DnsClientNrptRule | Where-Object Comment -eq '{NRPT_COMMENT}' | Remove-DnsClientNrptRule -Force; "
+        );
+        if action == "setup" {
+            s += &format!(
+                "Add-DnsClientNrptRule -Namespace '.{tld}' -NameServers '127.0.0.1' -Comment '{NRPT_COMMENT}' | Out-Null; "
+            );
+        }
+        s + "Clear-DnsClientCache"
+    }
+
+    const NRPT_COMMENT: &str = "BocaServ";
+
     pub fn perform(action: &str, tld: &str, cert: &Path) -> Result<()> {
-        // Running elevated: find the user's BocaServ folder from the certificate path, then its sites.
-        let home = cert.to_string_lossy().replace('\\', "/");
-        let home = home.trim_end_matches(CERT_SUFFIX);
-        // SAFETY of the env change: this short-lived helper process is single-threaded here.
-        unsafe { std::env::set_var("BOCASERV_HOME", home) };
-        let names: Vec<String> = if action == "setup" {
-            crate::sites::list()?
-                .into_iter()
-                .map(|s| format!("{}.{tld}", s.name))
-                .collect()
-        } else {
-            vec![]
-        };
-        let hosts = fs::read_to_string(HOSTS).unwrap_or_default();
-        fs::write(HOSTS, hosts_with(&hosts, &names))?;
+        // .test names now come from the DNS responder; drop the hosts block older versions wrote.
+        if let Ok(hosts) = fs::read_to_string(HOSTS)
+            && hosts.contains(BEGIN)
+        {
+            fs::write(HOSTS, hosts_with(&hosts, &[]))?;
+        }
+        let status = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &nrpt_script(action, tld),
+            ])
+            .status()?;
+        if !status.success() && action == "setup" {
+            bail!("pointing .{tld} at BocaServ's DNS failed");
+        }
         if action == "setup" {
             if !cert.is_file() {
                 bail!(
@@ -269,12 +286,12 @@ mod windows {
     pub fn describe(action: &str) -> Vec<String> {
         if action == "setup" {
             vec![
-                format!("add your sites to {HOSTS} (inside a BocaServ block)"),
+                "add a DNS rule (NRPT) sending .test to BocaServ's DNS on 127.0.0.1".into(),
                 format!("certutil -addstore -f Root \"{}\"", ca_cert().display()),
             ]
         } else {
             vec![
-                format!("remove BocaServ's block from {HOSTS}"),
+                "remove BocaServ's DNS rule (NRPT)".into(),
                 "remove BocaServ's certificate from the Root store".into(),
             ]
         }
@@ -293,6 +310,15 @@ mod windows {
             assert!(!twice.contains("shop.test") && twice.contains("blog.test"));
             assert_eq!(twice.matches(super::BEGIN).count(), 1);
             assert_eq!(super::hosts_with(&twice, &[]), "127.0.0.1 localhost\r\n");
+        }
+
+        #[test]
+        fn nrpt_rule_is_replaced_on_setup_and_only_removed_on_undo() {
+            let setup = super::nrpt_script("setup", "test");
+            assert!(setup.contains("Remove-DnsClientNrptRule"));
+            assert!(setup.contains("-Namespace '.test' -NameServers '127.0.0.1'"));
+            let undo = super::nrpt_script("undo", "test");
+            assert!(undo.contains("Remove-DnsClientNrptRule") && !undo.contains("Add-"));
         }
     }
 }

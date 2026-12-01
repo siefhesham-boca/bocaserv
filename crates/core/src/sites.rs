@@ -407,9 +407,8 @@ pub fn start() -> Result<Vec<Site>> {
     }
 
     // DNS responder for *.<tld>, a detached `__dns` process of this same binary (CLI or app).
-    // Windows resolves .test through the hosts file instead (written by the admin setup).
     let dns_pid = run.join("dns.pid");
-    if !cfg!(windows) && !pid_alive(&dns_pid) {
+    if !pid_alive(&dns_pid) {
         let child = Command::new(std::env::current_exe()?)
             .args(["__dns", &cfg.tld, &crate::dns::PORT.to_string()])
             .stdin(std::process::Stdio::null())

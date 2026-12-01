@@ -57,6 +57,8 @@ pub(crate) fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
     let dir = paths::tool_dir(tool.name()).join(version);
     match tool {
         Tool::Mailpit => dir.join(crate::proc::exe(name)),
+        // The Windows Redis zip is flat.
+        Tool::Redis if cfg!(windows) => dir.join(crate::proc::exe(name)),
         _ => dir.join("bin").join(crate::proc::exe(name)),
     }
 }
@@ -168,6 +170,20 @@ pub fn start(tool: Tool) -> Result<()> {
             // pg_ctl keeps its own pid in the data folder; mirror it for status checks.
             let pg = fs::read_to_string(data.join("postmaster.pid"))?;
             fs::write(&pid, pg.lines().next().unwrap_or_default())?;
+        }
+        Tool::Redis if cfg!(windows) => {
+            // The Windows build (MSYS2) has no --daemonize, and its own pidfile holds an MSYS pid: run it ourselves.
+            fs::create_dir_all(&data)?;
+            let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+            let child = Command::new(bin(tool, &v, "redis-server"))
+                .args(["--port", &port.to_string(), "--bind", "127.0.0.1"])
+                .args(["--dir", &slashes(&data), "--logfile", &slashes(&log)])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("starting Redis")?;
+            fs::write(&pid, child.id().to_string())?;
         }
         Tool::Redis => {
             fs::create_dir_all(&data)?;
