@@ -129,7 +129,8 @@ pub fn list() -> Result<Vec<Site>> {
         };
         let php = match driver {
             Driver::Static => None,
-            _ => Some(versions::resolve(Tool::Php, &path)?.version),
+            // None if no matching PHP is installed: the site is still listed, but `start` refuses to serve it.
+            _ => versions::resolve(Tool::Php, &path).ok().map(|r| r.version),
         };
         let url = format!(
             "https://{name}.{}{}",
@@ -315,6 +316,17 @@ pub fn start() -> Result<Vec<Site>> {
     let run = run_dir();
     fs::create_dir_all(&run)?;
 
+    // Serving a PHP site without PHP would hand out its source code.
+    if let Some(s) = sites
+        .iter()
+        .find(|s| s.driver != Driver::Static && s.php.is_none())
+    {
+        let why = versions::resolve(Tool::Php, &s.path)
+            .err()
+            .map(|e| format!("{e:#}"))
+            .unwrap_or_default();
+        bail!("{} needs PHP: {why}", s.name);
+    }
     let versions: BTreeSet<&String> = sites.iter().filter_map(|s| s.php.as_ref()).collect();
     for v in &versions {
         let pidfile = run.join(format!("php-{v}.pid"));

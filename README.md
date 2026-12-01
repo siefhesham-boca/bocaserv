@@ -75,6 +75,10 @@ boca stop
 ```
 
 Each site runs on the PHP version its project asks for (see above), so the browser and the terminal always agree.
+
+`boca link` also points the project's `.env` at its new URL (`APP_URL`, and `ASSET_URL`, `VITE_APP_URL`, `SESSION_DOMAIN`,
+`SANCTUM_STATEFUL_DOMAINS` when present). Comments and order are kept and the original is saved as `.env.bocaserv.bak`.
+Preview or re-run it any time with `boca env --dry-run` / `boca env`.
 If ports 80/443 are taken by another server: `boca config http-port 8080` and `boca config https-port 8443`.
 
 Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,

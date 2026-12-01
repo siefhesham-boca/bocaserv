@@ -22,4 +22,7 @@ Each release's notes on GitHub are taken from its section here.
 - `.test` domains without hosts-file edits: a built-in DNS responder (127.0.0.1:53535) runs with the sites, and
   `boca setup` (one macOS password prompt) points `/etc/resolver/test` at it and trusts BocaServ's HTTPS certificate.
   Leaves an existing resolver from another tool (e.g. Valet) untouched. `boca setup --dry-run` / `--undo`.
+- `.env` sync: `boca link` and `boca env [--dry-run]` point `APP_URL` (added if missing), `ASSET_URL`, `VITE_APP_URL`,
+  `SESSION_DOMAIN` and `SANCTUM_STATEFUL_DOMAINS` (only if present) at the site URL, keeping comments, order and quotes,
+  with a one-time backup in `.env.bocaserv.bak`.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

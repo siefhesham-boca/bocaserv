@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{dns, php_ext, privileged, shims, sites, versions};
+use bocaserv_core::{dns, env, php_ext, privileged, shims, sites, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -45,6 +45,12 @@ enum Command {
     Unpark { path: Option<std::path::PathBuf> },
     /// Serve the current folder as <name>.test (default: the folder name)
     Link { name: Option<String> },
+    /// Point this project's .env (APP_URL, ASSET_URL, SESSION_DOMAIN, …) at its BocaServ URL
+    Env {
+        /// Only show what would change
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Stop serving a linked site
     Unlink { name: String },
     /// List sites with their URL, type and PHP version
@@ -201,8 +207,10 @@ fn run(command: Command) -> Result<()> {
         Command::Link { name } => {
             let name = sites::link(&std::env::current_dir()?, name.as_deref())?;
             println!("Linked {name}");
+            sync_env(false)?;
             print_sites()?;
         }
+        Command::Env { dry_run } => sync_env(dry_run)?,
         Command::Unlink { name } => {
             sites::unlink(&name)?;
             println!("Unlinked {name}");
@@ -306,10 +314,13 @@ fn print_sites() -> Result<()> {
         println!("No sites yet: `boca park` a folder of projects or `boca link` one project.");
     }
     for s in list {
-        let php = s
-            .php
-            .map(|v| format!("PHP {v}"))
-            .unwrap_or_else(|| "static".into());
+        let php = s.php.map(|v| format!("PHP {v}")).unwrap_or_else(|| {
+            if s.driver == sites::Driver::Static {
+                "static".into()
+            } else {
+                "no PHP".into()
+            }
+        });
         println!(
             "{:<32} {:<8} {:<10} {}",
             s.url,
@@ -320,6 +331,38 @@ fn print_sites() -> Result<()> {
     }
     if !sites::is_running() {
         println!("(not running: `boca start`)");
+    }
+    Ok(())
+}
+
+/// Sync the current folder's .env with its site URL and print what changed.
+fn sync_env(dry_run: bool) -> Result<()> {
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let site = sites::list()?
+        .into_iter()
+        .find(|s| s.path.canonicalize().is_ok_and(|p| p == cwd))
+        .ok_or_else(|| {
+            anyhow::anyhow!("this folder is not a site yet (`boca link` or `boca park` its parent)")
+        })?;
+    if !cwd.join(".env").is_file() {
+        println!("No .env in this folder; nothing to update.");
+        return Ok(());
+    }
+    let changes = env::sync(&cwd, &site.url, dry_run)?;
+    if changes.is_empty() {
+        println!(".env already points at {}", site.url);
+    }
+    for c in &changes {
+        let old = c.old.as_deref().unwrap_or("(missing)");
+        println!(
+            "{} {}: {old} -> {}",
+            if dry_run { "would set" } else { "set" },
+            c.key,
+            c.new
+        );
+    }
+    if !dry_run && !changes.is_empty() {
+        println!("Backup of the original: .env.bocaserv.bak");
     }
     Ok(())
 }

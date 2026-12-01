@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 pub mod dns;
+pub mod env;
 pub mod paths;
 pub mod php_ext;
 pub mod privileged;
