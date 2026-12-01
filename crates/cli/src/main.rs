@@ -1,6 +1,6 @@
 use anyhow::Result;
-use bocaserv_core::php_ext;
 use bocaserv_core::tools::{self, Tool};
+use bocaserv_core::{php_ext, shims, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -28,6 +28,17 @@ enum Command {
         #[arg(long)]
         available: bool,
     },
+    /// Pin a tool version for this project (writes .bocaserv.toml), or with --global the default
+    Use {
+        tool: Tool,
+        version: String,
+        #[arg(long)]
+        global: bool,
+    },
+    /// Show which version of a tool this folder uses, and why
+    Which { tool: Tool },
+    /// Create the php/composer/node/npm/npx shims and show how to add them to PATH
+    Shims,
     /// PHP-specific commands
     Php {
         #[command(subcommand)]
@@ -71,6 +82,16 @@ enum ExtCommand {
 }
 
 fn main() {
+    // Started as a shim (php, node, npm, npx, composer): run the project's version of that tool.
+    if let Some(name) = shims::invoked_as() {
+        match shims::run(name) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("boca ({name}): {e:#}");
+                std::process::exit(127);
+            }
+        }
+    }
     if let Err(e) = run(Cli::parse().command) {
         eprintln!("error: {e:#}");
         std::process::exit(1);
@@ -112,6 +133,34 @@ fn run(command: Command) -> Result<()> {
                     versions.join(", ")
                 };
                 println!("{t:<9} {shown}");
+            }
+        }
+        Command::Use {
+            tool,
+            version,
+            global,
+        } => {
+            let cwd = std::env::current_dir()?;
+            let file = versions::pin(tool, &version, (!global).then_some(cwd.as_path()))?;
+            let v = versions::resolve(tool, &cwd)?;
+            println!(
+                "{tool} {version} pinned in {} (this folder now uses {})",
+                file.display(),
+                v.version
+            );
+        }
+        Command::Which { tool } => {
+            let v = versions::resolve(tool, &std::env::current_dir()?)?;
+            println!("{tool} {} (from {})", v.version, v.source);
+        }
+        Command::Shims => {
+            let dir = shims::install(&std::env::current_exe()?)?;
+            println!("Shims created in {}", dir.display());
+            if !std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .any(|p| p == dir)
+            {
+                println!("Add them to your PATH (before other php/node), e.g. in ~/.zshrc:");
+                println!("  export PATH=\"{}:$PATH\"", dir.display());
             }
         }
         Command::Php {

@@ -47,6 +47,20 @@ boca php ext add intl        # rebuild the newest installed PHP with intl
 boca uninstall php 8.3.32    # remove one version
 ```
 
+### Per-project versions
+
+```bash
+boca shims                   # once: creates php, composer, node, npm, npx shims and prints the PATH line to add
+cd ~/Code/my-app
+boca use php 8.3             # pins PHP for this project (writes .bocaserv.toml)
+boca use node 20 --global    # default for folders that do not ask for a version
+boca which php               # which version this folder uses, and why
+php -v                       # runs the project's PHP; composer, node, npm, npx too
+```
+
+Without `.bocaserv.toml`, BocaServ follows the files your project already has: `.php-version`, `composer.json`
+(`require.php`), `.nvmrc` / `.node-version`, `package.json` (`engines.node`).
+
 Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,
 `~/.local/share/bocaserv` on Linux, `%LOCALAPPDATA%\BocaServ` on Windows) and never touches system PHP or Node.
 

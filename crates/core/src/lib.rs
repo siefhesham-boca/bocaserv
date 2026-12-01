@@ -4,7 +4,9 @@ use serde::Serialize;
 
 pub mod paths;
 pub mod php_ext;
+pub mod shims;
 pub mod tools;
+pub mod versions;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
