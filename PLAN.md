@@ -12,7 +12,7 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 | 4 | ✅ Sites: park/link, driver detect, Caddyfile generation, php-fpm per version, start/stop/reload | `http://app.test` (via hosts for now) serves a Laravel app on its pinned PHP |
 | 5 | ✅ Privileged helper (macOS osascript), `.test` DNS responder + resolver, `caddy trust` | `https://app.test` valid cert, no hosts edits |
 | 6 | ✅ `.env` updater with backup, dry-run, diff | tests on sample .env files keep comments/order |
-| 7 | Doctor command | fresh-user path goes green |
+| 7 | ✅ Doctor command | fresh-user path goes green |
 | 8 | GUI screens: Doctor, Tools, Sites, Services, Settings | the acceptance flows from SPEC work from the GUI |
 | 9 | Branding (name, logo, icon set, colours) + `.dmg` | installable app with icon |
 | 10 | Linux: pkexec, setcap, systemd-resolved, `.deb` / `.AppImage` | acceptance on Ubuntu |

@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{dns, env, php_ext, privileged, shims, sites, versions};
+use bocaserv_core::{dns, doctor, env, php_ext, privileged, shims, sites, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -12,6 +12,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check what BocaServ needs; with --fix, install what is missing (asks for your password once if needed)
+    Doctor {
+        #[arg(long)]
+        fix: bool,
+    },
     /// Show the detected OS, architecture and data folder
     Info,
     /// Install a tool version: `boca install php 8.4`, `boca install node 22`, `boca install caddy`
@@ -140,6 +145,39 @@ fn main() {
 
 fn run(command: Command) -> Result<()> {
     match command {
+        Command::Doctor { fix } => {
+            let checks = doctor::checks();
+            print_checks(&checks);
+            if fix {
+                let mut setup = false;
+                for c in checks.iter().filter(|c| !c.ok) {
+                    match &c.fix {
+                        Some(doctor::Fix::Install(tool)) => {
+                            println!("Installing {tool}…");
+                            println!("{tool} {} installed", tools::install(*tool, "latest")?);
+                        }
+                        Some(doctor::Fix::Shims) => {
+                            let dir = shims::install(&std::env::current_exe()?)?;
+                            println!(
+                                "Shims created. Add to your shell profile: export PATH=\"{}:$PATH\"",
+                                dir.display()
+                            );
+                        }
+                        Some(doctor::Fix::Setup) => setup = true,
+                        Some(doctor::Fix::Manual(what)) => println!("{}: {what}", c.name),
+                        None => {}
+                    }
+                }
+                if setup {
+                    run(Command::Setup {
+                        undo: false,
+                        dry_run: false,
+                    })?;
+                }
+                println!();
+                print_checks(&doctor::checks());
+            }
+        }
         Command::Info => {
             let p = bocaserv_core::platform();
             println!(
@@ -365,4 +403,23 @@ fn sync_env(dry_run: bool) -> Result<()> {
         println!("Backup of the original: .env.bocaserv.bak");
     }
     Ok(())
+}
+
+fn print_checks(checks: &[doctor::Check]) {
+    for c in checks {
+        let mark = if c.ok {
+            "✓"
+        } else if c.required {
+            "✗"
+        } else {
+            "!"
+        };
+        println!("{mark} {:<38} {}", c.name, c.detail);
+    }
+    let missing = checks.iter().filter(|c| !c.ok && c.required).count();
+    if missing == 0 {
+        println!("All required checks pass.");
+    } else {
+        println!("{missing} required item(s) missing: run `boca doctor --fix`.");
+    }
 }

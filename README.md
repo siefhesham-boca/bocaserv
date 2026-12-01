@@ -36,6 +36,8 @@ Admin steps (trusting the HTTPS certificate, `.test` DNS) ask for your password 
 ### First steps
 
 ```bash
+boca doctor                  # what is installed and what is missing
+boca doctor --fix            # install the missing tools and run the one-time admin setup
 boca info                    # detected OS, CPU and data folder
 boca list --available        # versions you can install
 boca install php 8.4         # newest 8.4.x

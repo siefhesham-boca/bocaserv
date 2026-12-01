@@ -25,4 +25,6 @@ Each release's notes on GitHub are taken from its section here.
 - `.env` sync: `boca link` and `boca env [--dry-run]` point `APP_URL` (added if missing), `ASSET_URL`, `VITE_APP_URL`,
   `SESSION_DOMAIN` and `SANCTUM_STATEFUL_DOMAINS` (only if present) at the site URL, keeping comments, order and quotes,
   with a one-time backup in `.env.bocaserv.bak`.
+- `boca doctor [--fix]`: checks the system, tools, shims on PATH, `.test` DNS, the trusted HTTPS certificate,
+  free ports and build tools; `--fix` installs what is missing and runs the admin setup with one password prompt.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).
