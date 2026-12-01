@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v0.2.0 (matching the version in Cargo.toml and tauri.conf.json) to build installers
-# for every platform into a draft GitHub release. Publish the draft by hand.
+# Push a tag like v0.2.0 (matching the workspace version in Cargo.toml) to build installers
+# for every platform and publish them as a GitHub release.
 on:
   push:
     tags: ['v*']
@@ -48,6 +48,16 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # Release notes = this version's section of CHANGELOG.md ("## [0.2.0] - date" up to the next "## ").
+      - name: Release notes
+        id: notes
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          notes=$(awk -v v="$v" 'index($0, "## [" v "]") == 1 {f=1; next} /^## / && f {exit} f' CHANGELOG.md)
+          if [ -z "$notes" ]; then echo "CHANGELOG.md has no section for $v"; exit 1; fi
+          { echo 'body<<EOF_NOTES'; echo "$notes"; echo; echo 'Download the installer for your system from the assets below.'; echo 'EOF_NOTES'; } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -55,7 +65,7 @@ jobs:
           projectPath: app
           tagName: ${{ github.ref_name }}
           releaseName: BocaServ ${{ github.ref_name }}
-          releaseBody: Download the installer for your system from the assets below.
-          releaseDraft: true
+          releaseBody: ${{ steps.notes.outputs.body }}
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

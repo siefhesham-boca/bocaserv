@@ -4,23 +4,84 @@ Open-source local development environment for PHP and Node projects on macOS, Li
 A desktop app and a `boca` CLI that install PHP, Node, Composer and Caddy in several versions side by side,
 serve your projects at `https://<name>.test`, pin tool versions per project, and keep each project's `.env` in sync.
 
-> Status: early development. Nothing to install yet. See [SPEC.md](SPEC.md) and [PLAN.md](PLAN.md).
+> Status: early development. The first release is published once the whole app works end to end.
+> Until then, build it from source (see [Development](#development)). Design: [SPEC.md](SPEC.md), progress: [PLAN.md](PLAN.md),
+> changes: [CHANGELOG.md](CHANGELOG.md).
+
+## Installation
+
+Download the installer for your system from the [latest release](https://github.com/siefhesham-boca/bocaserv/releases/latest).
+
+### macOS (Apple Silicon or Intel)
+
+1. Download `BocaServ_<version>_aarch64.dmg` (Apple Silicon) or `BocaServ_<version>_x64.dmg` (Intel).
+2. Open the `.dmg` and drag **BocaServ** into **Applications**.
+3. The app is not signed yet, so the first time, right-click **BocaServ** in Applications and choose **Open**, then **Open** again.
+   (Or run `xattr -dr com.apple.quarantine /Applications/BocaServ.app`.)
+4. Launch it. The **Doctor** screen checks what is missing; click **Install** next to an item and enter your Mac password when macOS asks.
+
+### Linux
+
+- **Debian / Ubuntu:** download `bocaserv_<version>_amd64.deb`, then `sudo apt install ./bocaserv_<version>_amd64.deb`.
+- **Other distributions:** download `bocaserv_<version>_amd64.AppImage`, then `chmod +x` it and run it.
+
+Admin steps (trusting the HTTPS certificate, `.test` DNS) ask for your password through your desktop's polkit prompt.
+
+### Windows
+
+1. Download `BocaServ_<version>_x64_en-US.msi` and run it.
+2. SmartScreen may warn about an unknown publisher (the app is not signed yet): click **More info**, then **Run anyway**.
+3. Admin steps show the normal Windows UAC prompt.
+
+### First steps
+
+```bash
+boca info                    # detected OS, CPU and data folder
+boca list --available        # versions you can install
+boca install php 8.4         # newest 8.4.x
+boca install node 22
+boca install caddy
+boca install composer
+boca list                    # what is installed
+boca php ext add intl        # rebuild the newest installed PHP with intl
+boca uninstall php 8.3.32    # remove one version
+```
+
+Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,
+`~/.local/share/bocaserv` on Linux, `%LOCALAPPDATA%\BocaServ` on Windows) and never touches system PHP or Node.
 
 ## Development
 
 Needs Rust (stable) and Node (LTS). On Linux also the [Tauri system dependencies](https://tauri.app/start/prerequisites/).
 
 ```bash
-cargo run -p bocaserv-cli -- info          # the boca CLI
+git clone https://github.com/siefhesham-boca/bocaserv.git && cd bocaserv
+cargo run -p bocaserv-cli -- info           # the boca CLI
 cd app && npm install && npm run tauri dev  # the desktop app
-cargo test --workspace
+cargo test --workspace                      # tests
 ```
+
+Set `BOCASERV_HOME=/some/tmp/dir` to try installs without touching your real BocaServ folder.
 
 Layout: `crates/core` (all logic), `crates/cli` (`boca`), `app` (Tauri + React GUI).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions are welcome: bug reports, fixes, new tools in the catalogue, translations.
+
+1. **Open an issue first** for anything bigger than a small fix, so we can agree on the approach.
+2. **Fork** the repository and create a branch in your fork.
+3. Make the change with a **test** for any new logic, and add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+4. Run the checks CI runs:
+   ```bash
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   ```
+5. Open a **pull request against `main`** describing what changed and how you tested it.
+
+`main` is protected: every change lands through a pull request, CI must pass, and only the maintainer approves and merges.
+Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -68,8 +68,8 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     let spc = spc_binary(&work)?;
 
     // Partial reuse of an earlier build (other minor or extension set) breaks linking and sanity checks,
-    // so start from a clean slate. pkgroot holds the build tools spc doctor installed; keep it.
-    for d in ["buildroot", "source", "downloads"] {
+    // so rebuild everything. Keep downloads (sources; avoids GitHub API rate limits) and pkgroot (spc doctor tools).
+    for d in ["buildroot", "source"] {
         let _ = fs::remove_dir_all(work.join(d));
     }
     let bin = work.join("buildroot/bin");
@@ -85,6 +85,24 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
             "--no-motd",
         ],
     )?;
+    // spc's prebuilt sqlite lacks SQLITE_ENABLE_COLUMN_METADATA, which its own sanity check requires: build it from source.
+    if work.join("downloads").read_dir()?.flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().to_string();
+        n.starts_with("sqlite-") && n.contains("-darwin")
+    }) {
+        run(&work, &spc, &["del-download", "sqlite", "--no-motd"])?;
+        run(
+            &work,
+            &spc,
+            &[
+                "download",
+                "sqlite",
+                &format!("--with-php={minor}"),
+                "--retry=3",
+                "--no-motd",
+            ],
+        )?;
+    }
     run(
         &work,
         &spc,
@@ -177,7 +195,23 @@ fn spc_binary(work: &Path) -> Result<PathBuf> {
 }
 
 fn run(work: &Path, spc: &Path, args: &[&str]) -> Result<()> {
-    let status = Command::new(spc).args(args).current_dir(work).status()?;
+    let mut cmd = Command::new(spc);
+    cmd.args(args).current_dir(work);
+    if platform().os == Os::Macos {
+        // The build only has to run on this Mac, so target its macOS version: spc's default (12.0)
+        // hides newer SDK functions that libraries like PostgreSQL detect and then fail to compile.
+        // memset_s is only declared with __STDC_WANT_LIB_EXT1__ on recent SDKs, and PostgreSQL does not set it.
+        let target = if platform().arch == "aarch64" {
+            "arm64"
+        } else {
+            "x86_64"
+        };
+        cmd.env("MACOSX_DEPLOYMENT_TARGET", macos_version()?).env(
+            "SPC_DEFAULT_C_FLAGS",
+            format!("--target={target}-apple-darwin -Os -D__STDC_WANT_LIB_EXT1__=1"),
+        );
+    }
+    let status = cmd.status()?;
     if !status.success() {
         bail!(
             "spc {} failed ({status}). Build tools may be missing: run `spc doctor` in {}",
@@ -186,6 +220,11 @@ fn run(work: &Path, spc: &Path, args: &[&str]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+fn macos_version() -> Result<String> {
+    let out = Command::new("sw_vers").arg("-productVersion").output()?;
+    Ok(String::from_utf8(out.stdout)?.trim().to_string())
 }
 
 /// Replace `dest` with `staging` so that `dest` is never missing for long.

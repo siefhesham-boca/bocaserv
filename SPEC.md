@@ -123,6 +123,23 @@ The web side uses the same resolution, so the browser and the terminal always ag
 Tools are defined in one catalogue (name, version source, download URL pattern, checksum source, archive layout),
 so adding a tool (MySQL, PostgreSQL, Redis, Mailpit, Bun, …) is a catalogue entry plus a test, not new plumbing.
 
+### Database management
+
+- **Services:** MySQL / MariaDB, PostgreSQL, Redis — installed and versioned like any tool, started/stopped from the GUI or CLI.
+- **SQL from the terminal:** `boca db` runs SQL against a BocaServ database without remembering ports or passwords:
+  ```
+  boca db                                  # interactive shell (mysql / psql) on the project's DB from .env
+  boca db -e "SELECT count(*) FROM users"  # one statement, prints a table
+  boca db < dump.sql                       # run a file
+  boca db list | create <name> | drop <name> | dump <name> > file.sql
+  ```
+  It picks the engine/database from the project's `.env` (`DB_CONNECTION`, `DB_DATABASE`) when run inside a project,
+  or `--engine mysql|pgsql --database <name>`.
+- **GUI client:** HeidiSQL as an installable tool from its official GitHub releases (SHA-256 published):
+  Windows (portable zip), Linux (`.tgz` QT6 build), macOS (arm64 app bundle). The Sites screen gets an
+  "Open in HeidiSQL" button that launches it with the site's connection prefilled. Intel Macs have no HeidiSQL build;
+  they get the CLI only.
+
 ### `.env` updater
 
 When a site is linked, secured, renamed, or its DB service changes:
