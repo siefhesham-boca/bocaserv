@@ -102,7 +102,8 @@ pub fn installed(tool: Tool) -> Result<Vec<String>> {
     if dir.exists() {
         for entry in fs::read_dir(&dir)? {
             let entry = entry?;
-            if entry.file_type()?.is_dir() {
+            if entry.file_type()?.is_dir() && !entry.file_name().to_string_lossy().starts_with('.')
+            {
                 v.push(entry.file_name().to_string_lossy().into_owned());
             }
         }
@@ -137,6 +138,14 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
                 Unpack::File(name) => fs::rename(&file, staging.join(name))?,
             }
             let _ = fs::remove_file(&file);
+        }
+        if tool == Tool::Php {
+            // Record what the prebuilt "common" build contains, so extensions can be added/removed later.
+            let exts: Vec<String> = get_json(&format!("{PHP_BASE}/build-extensions.json"))?;
+            fs::write(
+                staging.join(crate::php_ext::LIST_FILE),
+                serde_json::to_string_pretty(&exts)?,
+            )?;
         }
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::rename(&staging, &dest)?;
@@ -339,7 +348,7 @@ fn verify(url: &str, want: &str, got: &str) -> Result<()> {
 
 // ---- http + files ----
 
-fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
+pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
     ureq::get(url)
         .call()
         .with_context(|| format!("GET {url}"))?
@@ -358,7 +367,7 @@ fn get_text(url: &str) -> Result<String> {
 }
 
 /// Stream `url` into `dest`, returning its (sha256, sha512) hex digests. Retries dropped connections.
-fn download(url: &str, dest: &Path) -> Result<(String, String)> {
+pub(crate) fn download(url: &str, dest: &Path) -> Result<(String, String)> {
     let mut attempt = 1;
     loop {
         match download_once(url, dest) {
@@ -397,7 +406,7 @@ fn download_once(url: &str, dest: &Path) -> Result<(String, String)> {
 
 /// Extract a .tar.gz into `dest`, dropping the first `strip` path components. Rejects paths that escape `dest`.
 /// shortcut: symlink targets are not checked (Node ships relative ones); fine for checksum-verified official archives, revisit before accepting untrusted ones.
-fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
+pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(File::open(archive)?));
     for entry in tar.entries()? {
         let mut entry = entry?;
