@@ -5,6 +5,8 @@ Each release's notes on GitHub are taken from its section here.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-01
+
 ### Added
 - Desktop app (Tauri + React) and `boca` CLI sharing one Rust core; detects the OS and CPU.
 - `boca install|uninstall|list [--available]` for PHP, Node, Caddy and Composer: any published version,
@@ -55,3 +57,11 @@ Each release's notes on GitHub are taken from its section here.
 - Releases include the `boca` CLI for each platform next to the installers.
 - BocaServ logo and icon set (macOS, Windows, Linux), used in the app, the installers and the README.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).
+
+### Known limitations
+- The apps are not code-signed yet: macOS asks you to right-click → Open the first time; Windows SmartScreen asks
+  you to choose "Run anyway".
+- MySQL's site only serves browsers, so download its archive there and pick the file in BocaServ.
+- Redis is not available on Windows (no official build). HeidiSQL is offered on macOS (Apple Silicon) and Windows.
+- Windows support is tested by an automated end-to-end run on Windows; macOS and Linux were also tested by hand.
+- On Windows, sites added later need the admin setup again to land in the `hosts` file (Settings → Fix all).
