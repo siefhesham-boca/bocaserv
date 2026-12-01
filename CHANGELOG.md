@@ -5,6 +5,8 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-01
+
 ### Fixes
 - **Windows:** Settings said "macOS may ask for your password once", and the System check said BocaServ only supports macOS and Linux. Both now describe Windows correctly.
 - Texts that only described the Mac ("Show in Finder", the menu bar, the MySQL download hint) now fit every system.
@@ -19,6 +21,11 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - **Windows:** Redis, from redis-windows (the official source built for Windows; checksum from GitHub).
 - **Windows:** PHP's `redis` extension is switched on by default.
 - **Windows:** any PECL extension (xdebug, apcu, imagick, …), downloaded from PECL's official Windows builds when you add it.
+- Releases are ready for code signing: macOS builds are signed and notarized once the project's Apple keys are added (see SIGNING.md).
+
+### Known limitations
+- The apps are not code-signed yet: on macOS, right-click → Open the first time; on Windows, SmartScreen → "Run anyway".
+- MySQL's site only serves browsers: download its archive there, then pick the file in BocaServ.
 
 ## [0.1.1] - 2026-12-01
 
