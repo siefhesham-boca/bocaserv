@@ -27,4 +27,8 @@ Each release's notes on GitHub are taken from its section here.
   with a one-time backup in `.env.bocaserv.bak`.
 - `boca doctor [--fix]`: checks the system, tools, shims on PATH, `.test` DNS, the trusted HTTPS certificate,
   free ports and build tools; `--fix` installs what is missing and runs the admin setup with one password prompt.
+- Desktop app screens: **Doctor** (checks + "Fix all"), **Tools** (install/remove versions, set defaults, pick PHP
+  extensions and rebuild), **Sites** (start/stop, add a project or park a folder with a folder picker, per-site PHP version,
+  open in browser, `.env` sync with a preview), **Settings** (domain ending, ports, parked folders, data folder).
+  The app binary also acts as shim, DNS responder and admin helper, so it works without the CLI installed.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

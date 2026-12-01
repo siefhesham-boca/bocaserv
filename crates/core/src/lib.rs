@@ -15,12 +15,53 @@ pub mod versions;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The CLI and the app binary also play these roles, so either one works alone:
+/// a shim (started as php/node/…), the DNS responder (`__dns`) and the admin helper (`privileged`).
+/// Returns the exit code when this process was one of those, None for a normal start.
+pub fn multicall() -> Option<i32> {
+    let report = |name: &str, r: anyhow::Result<()>| match r {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("boca ({name}): {e:#}");
+            1
+        }
+    };
+    if let Some(name) = shims::invoked_as() {
+        return Some(match shims::run(name) {
+            Ok(code) => code,
+            Err(e) => {
+                eprintln!("boca ({name}): {e:#}");
+                127
+            }
+        });
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("__dns") => {
+            let (tld, port) = (args.get(1)?.clone(), args.get(2)?.parse().ok()?);
+            Some(report("dns", dns::serve(&tld, port)))
+        }
+        Some("privileged") => Some(report("privileged", privileged::perform(&args[1..]))),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Os {
     Macos,
     Linux,
     Windows,
+}
+
+impl std::fmt::Display for Os {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Os::Macos => "macOS",
+            Os::Linux => "Linux",
+            Os::Windows => "Windows",
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

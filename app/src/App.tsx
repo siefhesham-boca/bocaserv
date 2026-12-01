@@ -1,20 +1,36 @@
-import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useState } from "react";
+import Doctor from "./pages/Doctor";
+import Tools from "./pages/Tools";
+import Sites from "./pages/Sites";
+import Settings from "./pages/Settings";
 
-type Platform = { os: "macos" | "linux" | "windows"; arch: string };
+const PAGES = { sites: "Sites", tools: "Tools", doctor: "Doctor", settings: "Settings" } as const;
+type PageKey = keyof typeof PAGES;
 
 function App() {
-  const [platform, setPlatform] = useState<Platform | null>(null);
-
-  useEffect(() => {
-    invoke<Platform>("platform").then(setPlatform);
-  }, []);
-
+  const [page, setPage] = useState<PageKey>("doctor");
   return (
-    <main style={{ fontFamily: "system-ui, sans-serif", padding: 32 }}>
-      <h1>BocaServ</h1>
-      <p>{platform ? `Running on ${platform.os} (${platform.arch})` : "Detecting platform…"}</p>
-    </main>
+    <div className="shell">
+      <nav className="sidebar" aria-label="Main">
+        <div className="brand">
+          <span className="logo" aria-hidden>
+            B
+          </span>
+          BocaServ
+        </div>
+        {(Object.keys(PAGES) as PageKey[]).map((key) => (
+          <button key={key} className={page === key ? "active" : ""} aria-current={page === key ? "page" : undefined} onClick={() => setPage(key)}>
+            {PAGES[key]}
+          </button>
+        ))}
+      </nav>
+      <main>
+        {page === "doctor" && <Doctor />}
+        {page === "tools" && <Tools />}
+        {page === "sites" && <Sites />}
+        {page === "settings" && <Settings />}
+      </main>
+    </div>
   );
 }
 

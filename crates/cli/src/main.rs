@@ -75,13 +75,6 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    #[command(hide = true)]
-    Privileged {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    #[command(name = "__dns", hide = true)]
-    Dns { tld: String, port: u16 },
     /// Change a setting: tld, http-port, https-port
     Config { key: String, value: String },
     /// PHP-specific commands
@@ -127,15 +120,9 @@ enum ExtCommand {
 }
 
 fn main() {
-    // Started as a shim (php, node, npm, npx, composer): run the project's version of that tool.
-    if let Some(name) = shims::invoked_as() {
-        match shims::run(name) {
-            Ok(code) => std::process::exit(code),
-            Err(e) => {
-                eprintln!("boca ({name}): {e:#}");
-                std::process::exit(127);
-            }
-        }
+    // Shim (php, node, …), DNS responder or admin helper: handled by the core.
+    if let Some(code) = bocaserv_core::multicall() {
+        std::process::exit(code);
     }
     if let Err(e) = run(Cli::parse().command) {
         eprintln!("error: {e:#}");
@@ -149,30 +136,11 @@ fn run(command: Command) -> Result<()> {
             let checks = doctor::checks();
             print_checks(&checks);
             if fix {
-                let mut setup = false;
-                for c in checks.iter().filter(|c| !c.ok) {
-                    match &c.fix {
-                        Some(doctor::Fix::Install(tool)) => {
-                            println!("Installing {tool}…");
-                            println!("{tool} {} installed", tools::install(*tool, "latest")?);
-                        }
-                        Some(doctor::Fix::Shims) => {
-                            let dir = shims::install(&std::env::current_exe()?)?;
-                            println!(
-                                "Shims created. Add to your shell profile: export PATH=\"{}:$PATH\"",
-                                dir.display()
-                            );
-                        }
-                        Some(doctor::Fix::Setup) => setup = true,
-                        Some(doctor::Fix::Manual(what)) => println!("{}: {what}", c.name),
-                        None => {}
-                    }
-                }
-                if setup {
-                    run(Command::Setup {
-                        undo: false,
-                        dry_run: false,
-                    })?;
+                println!(
+                    "Fixing (this can take a few minutes; you may be asked for your password)…"
+                );
+                for line in doctor::fix_all(&std::env::current_exe()?)? {
+                    println!("{line}");
                 }
                 println!();
                 print_checks(&doctor::checks());
@@ -181,7 +149,7 @@ fn run(command: Command) -> Result<()> {
         Command::Info => {
             let p = bocaserv_core::platform();
             println!(
-                "BocaServ {}\nOS:   {:?}\nArch: {}\nData: {}",
+                "BocaServ {}\nOS:   {}\nArch: {}\nData: {}",
                 bocaserv_core::VERSION,
                 p.os,
                 p.arch,
@@ -298,8 +266,6 @@ fn run(command: Command) -> Result<()> {
                 }
             );
         }
-        Command::Privileged { args } => privileged::perform(&args)?,
-        Command::Dns { tld, port } => dns::serve(&tld, port)?,
         Command::Config { key, value } => {
             sites::set(&key, &value)?;
             println!("{key} = {value}");

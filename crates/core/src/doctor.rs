@@ -39,7 +39,7 @@ pub fn checks() -> Vec<Check> {
     out.push(Check {
         name: "System".into(),
         ok: supported,
-        detail: format!("{:?} {}", p.os, p.arch),
+        detail: format!("{} {}", p.os, p.arch),
         fix: (!supported).then(|| {
             Fix::Manual("BocaServ supports macOS and Linux (x86_64, arm64) for now".into())
         }),
@@ -155,6 +155,48 @@ pub fn checks() -> Vec<Check> {
         });
     }
     out
+}
+
+/// Apply every automatic fix (installs, shims, then the admin setup with one password prompt).
+/// `exe` is the running binary (CLI or app), used for shims and the admin helper.
+/// Returns one line per action, including the manual steps left to the user.
+pub fn fix_all(exe: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    let mut log = Vec::new();
+    let mut setup = false;
+    for c in checks().into_iter().filter(|c| !c.ok) {
+        match c.fix {
+            Some(Fix::Install(tool)) => log.push(format!(
+                "{tool} {} installed",
+                tools::install(tool, "latest")?
+            )),
+            Some(Fix::Shims) => {
+                let dir = shims::install(exe)?;
+                log.push(format!(
+                    "Shims created; add to your shell profile: export PATH=\"{}:$PATH\"",
+                    dir.display()
+                ));
+            }
+            Some(Fix::Setup) => setup = true,
+            Some(Fix::Manual(what)) => log.push(format!("{}: {what}", c.name)),
+            None => {}
+        }
+    }
+    if setup {
+        let cfg = sites::load()?;
+        if !privileged::ca_cert().is_file() {
+            // Caddy creates its CA when it issues the first certificate.
+            sites::start()?;
+            for _ in 0..50 {
+                if privileged::ca_cert().is_file() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        privileged::run_as_root(exe, "setup", &cfg.tld, crate::dns::PORT)?;
+        log.push(format!(".{} DNS and HTTPS certificate set up", cfg.tld));
+    }
+    Ok(log)
 }
 
 #[cfg(target_os = "macos")]
