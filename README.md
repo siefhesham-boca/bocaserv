@@ -61,6 +61,20 @@ php -v                       # runs the project's PHP; composer, node, npm, npx 
 Without `.bocaserv.toml`, BocaServ follows the files your project already has: `.php-version`, `composer.json`
 (`require.php`), `.nvmrc` / `.node-version`, `package.json` (`engines.node`).
 
+### Serving sites
+
+```bash
+boca install caddy
+boca park ~/Code             # every project in ~/Code becomes https://<folder>.test
+cd ~/Code/my-app && boca link shop   # or serve one folder under a name of your choice
+boca start                   # web server + one PHP pool per PHP version in use
+boca sites                   # URL, type (laravel / php / static) and PHP version of each site
+boca stop
+```
+
+Each site runs on the PHP version its project asks for (see above), so the browser and the terminal always agree.
+If ports 80/443 are taken by another server: `boca config http-port 8080` and `boca config https-port 8443`.
+
 Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,
 `~/.local/share/bocaserv` on Linux, `%LOCALAPPDATA%\BocaServ` on Windows) and never touches system PHP or Node.
 

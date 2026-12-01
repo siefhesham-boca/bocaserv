@@ -5,6 +5,7 @@ use serde::Serialize;
 pub mod paths;
 pub mod php_ext;
 pub mod shims;
+pub mod sites;
 pub mod tools;
 pub mod versions;
 

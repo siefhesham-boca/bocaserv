@@ -15,4 +15,8 @@ Each release's notes on GitHub are taken from its section here.
 - Per-project versions: `php`, `composer`, `node`, `npm` and `npx` shims run the version the project asks for
   (`.bocaserv.toml`, `.php-version`, `.nvmrc`/`.node-version`, `composer.json` `require.php`, `package.json` `engines.node`),
   else the global default, else the newest installed. `boca use <tool> <version> [--global]`, `boca which <tool>`, `boca shims`.
+- Sites: `boca park` (every project in a folder) and `boca link` (one project) serve projects at
+  `https://<name>.test` through Caddy with local HTTPS certificates. Laravel, plain PHP and static sites are detected;
+  each PHP site runs on its project's PHP version (one php-fpm pool per version). `boca sites|start|stop|restart|unlink|unpark`,
+  `boca config tld|http-port|https-port`. macOS and Linux.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

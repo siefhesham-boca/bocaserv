@@ -1,0 +1,473 @@
+//! Sites: parked folders and linked projects, served by Caddy at `https://<name>.<tld>`,
+//! PHP through one php-fpm pool per PHP version in use.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::tools::{self, Tool};
+use crate::{paths, versions};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub tld: String,
+    pub http_port: u16,
+    pub https_port: u16,
+    /// Every subfolder of a parked folder is a site.
+    pub parked: Vec<PathBuf>,
+    /// name -> folder
+    pub links: BTreeMap<String, PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            tld: "test".into(),
+            http_port: 80,
+            https_port: 443,
+            parked: vec![],
+            links: BTreeMap::new(),
+        }
+    }
+}
+
+fn config_file() -> PathBuf {
+    paths::home().join("sites.toml")
+}
+
+pub fn load() -> Result<Config> {
+    match fs::read_to_string(config_file()) {
+        Ok(s) => toml::from_str(&s).context("parsing sites.toml"),
+        Err(_) => Ok(Config::default()),
+    }
+}
+
+fn save(cfg: &Config) -> Result<()> {
+    fs::create_dir_all(paths::home())?;
+    fs::write(config_file(), toml::to_string(cfg)?)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Driver {
+    Laravel,
+    Php,
+    Static,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Site {
+    pub name: String,
+    pub path: PathBuf,
+    pub driver: Driver,
+    /// Document root Caddy serves.
+    pub root: PathBuf,
+    /// Exact PHP version for PHP drivers.
+    pub php: Option<String>,
+    pub url: String,
+}
+
+/// What kind of project `dir` is, and the folder to serve. None if it is not a web project.
+pub fn detect(dir: &Path) -> Option<(Driver, PathBuf)> {
+    let public = dir.join("public");
+    if dir.join("artisan").is_file() && public.join("index.php").is_file() {
+        Some((Driver::Laravel, public))
+    } else if public.join("index.php").is_file() {
+        Some((Driver::Php, public))
+    } else if dir.join("index.php").is_file() {
+        Some((Driver::Php, dir.to_path_buf()))
+    } else if public.join("index.html").is_file() {
+        Some((Driver::Static, public))
+    } else if dir.join("index.html").is_file() {
+        Some((Driver::Static, dir.to_path_buf()))
+    } else {
+        None
+    }
+}
+
+/// A valid host label from a folder name: "My App_2" -> "my-app-2".
+pub fn site_name(folder: &str) -> String {
+    let mut name: String = folder
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    while name.contains("--") {
+        name = name.replace("--", "-");
+    }
+    name.trim_matches('-').to_string()
+}
+
+/// All sites: parked subfolders, then links (a link wins over a parked folder of the same name).
+pub fn list() -> Result<Vec<Site>> {
+    let cfg = load()?;
+    let mut found: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for dir in &cfg.parked {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            if e.path().is_dir() {
+                let name = site_name(&e.file_name().to_string_lossy());
+                if !name.is_empty() {
+                    found.insert(name, e.path());
+                }
+            }
+        }
+    }
+    found.extend(cfg.links.clone());
+    let mut sites = Vec::new();
+    for (name, path) in found {
+        let Some((driver, root)) = detect(&path) else {
+            continue;
+        };
+        let php = match driver {
+            Driver::Static => None,
+            _ => Some(versions::resolve(Tool::Php, &path)?.version),
+        };
+        let url = format!(
+            "https://{name}.{}{}",
+            cfg.tld,
+            port_suffix(cfg.https_port, 443)
+        );
+        sites.push(Site {
+            name,
+            path,
+            driver,
+            root,
+            php,
+            url,
+        });
+    }
+    Ok(sites)
+}
+
+fn port_suffix(port: u16, default: u16) -> String {
+    if port == default {
+        String::new()
+    } else {
+        format!(":{port}")
+    }
+}
+
+pub fn park(dir: &Path) -> Result<()> {
+    let dir = dir
+        .canonicalize()
+        .with_context(|| format!("{} does not exist", dir.display()))?;
+    let mut cfg = load()?;
+    if !cfg.parked.contains(&dir) {
+        cfg.parked.push(dir);
+    }
+    save(&cfg)?;
+    reload_if_running()
+}
+
+pub fn unpark(dir: &Path) -> Result<()> {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let mut cfg = load()?;
+    let before = cfg.parked.len();
+    cfg.parked.retain(|p| p != &dir);
+    if cfg.parked.len() == before {
+        bail!("{} is not parked", dir.display());
+    }
+    save(&cfg)?;
+    reload_if_running()
+}
+
+/// Link `dir` as `name` (default: the folder name). Returns the site name.
+pub fn link(dir: &Path, name: Option<&str>) -> Result<String> {
+    let dir = dir
+        .canonicalize()
+        .with_context(|| format!("{} does not exist", dir.display()))?;
+    let folder = dir
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let name = site_name(name.unwrap_or(&folder));
+    if name.is_empty() {
+        bail!("cannot make a site name from '{folder}'; pass one: boca link <name>");
+    }
+    if detect(&dir).is_none() {
+        bail!(
+            "{} has no index.php or index.html (also checked public/)",
+            dir.display()
+        );
+    }
+    let mut cfg = load()?;
+    cfg.links.insert(name.clone(), dir);
+    save(&cfg)?;
+    reload_if_running()?;
+    Ok(name)
+}
+
+/// Change a setting: `tld`, `http-port` or `https-port`.
+pub fn set(key: &str, value: &str) -> Result<()> {
+    let mut cfg = load()?;
+    match key {
+        "tld" => cfg.tld = site_name(value),
+        "http-port" => cfg.http_port = value.parse().context("http-port must be a number")?,
+        "https-port" => cfg.https_port = value.parse().context("https-port must be a number")?,
+        _ => bail!("unknown setting '{key}' (tld, http-port, https-port)"),
+    }
+    save(&cfg)?;
+    reload_if_running()
+}
+
+pub fn unlink(name: &str) -> Result<()> {
+    let mut cfg = load()?;
+    cfg.links
+        .remove(name)
+        .ok_or_else(|| anyhow!("no linked site '{name}'"))?;
+    save(&cfg)?;
+    reload_if_running()
+}
+
+// ---- serving ----
+
+fn run_dir() -> PathBuf {
+    paths::home().join("run")
+}
+
+fn fpm_socket(version: &str) -> PathBuf {
+    run_dir().join(format!("php-{version}.sock"))
+}
+
+fn admin_address() -> String {
+    format!("unix/{}", run_dir().join("caddy-admin.sock").display())
+}
+
+/// The Caddyfile for `sites`. Paths are quoted: the macOS data folder has a space in it.
+pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
+    let home = paths::home();
+    let run = run_dir();
+    let mut out = format!(
+        "{{\n\tadmin \"{admin}\"\n\thttp_port {http}\n\thttps_port {https}\n\tlocal_certs\n\tskip_install_trust\n\tstorage file_system \"{storage}\"\n\tlog {{\n\t\toutput file \"{log}\"\n\t}}\n}}\n",
+        admin = admin_address(),
+        http = cfg.http_port,
+        https = cfg.https_port,
+        storage = home.join("caddy").display(),
+        log = run.join("caddy.log").display(),
+    );
+    for s in sites {
+        out += &format!(
+            "\n{}.{} {{\n\troot * \"{}\"\n\tencode\n",
+            s.name,
+            cfg.tld,
+            s.root.display()
+        );
+        if let Some(v) = &s.php {
+            out += &format!("\tphp_fastcgi \"unix/{}\"\n", fpm_socket(v).display());
+        }
+        out += "\tfile_server\n}\n";
+    }
+    out
+}
+
+fn fpm_config(version: &str) -> String {
+    let run = run_dir();
+    format!(
+        "[global]\npid = {run}/php-{version}.pid\nerror_log = {run}/php-{version}.log\ndaemonize = yes\n\n\
+         [www]\nlisten = {sock}\npm = dynamic\npm.max_children = 8\npm.start_servers = 1\n\
+         pm.min_spare_servers = 1\npm.max_spare_servers = 3\nclear_env = no\ncatch_workers_output = yes\n",
+        run = run.display(),
+        sock = fpm_socket(version).display(),
+    )
+}
+
+fn pid_alive(pidfile: &Path) -> bool {
+    let Ok(pid) = fs::read_to_string(pidfile) else {
+        return false;
+    };
+    Command::new("kill")
+        .args(["-0", pid.trim()])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn caddy_pidfile() -> PathBuf {
+    run_dir().join("caddy.pid")
+}
+
+pub fn is_running() -> bool {
+    pid_alive(&caddy_pidfile())
+}
+
+fn caddy_binary() -> Result<PathBuf> {
+    let v = tools::installed(Tool::Caddy)?
+        .pop()
+        .ok_or_else(|| anyhow!("Caddy is not installed (run `boca install caddy`)"))?;
+    Ok(paths::tool_dir("caddy").join(v).join("caddy"))
+}
+
+/// Start (or update) Caddy and the php-fpm pools the sites need.
+pub fn start() -> Result<Vec<Site>> {
+    if !cfg!(unix) {
+        bail!("serving sites is not supported on Windows yet");
+    }
+    let cfg = load()?;
+    let sites = list()?;
+    let run = run_dir();
+    fs::create_dir_all(&run)?;
+
+    let versions: BTreeSet<&String> = sites.iter().filter_map(|s| s.php.as_ref()).collect();
+    for v in &versions {
+        let pidfile = run.join(format!("php-{v}.pid"));
+        if pid_alive(&pidfile) {
+            continue;
+        }
+        let conf = run.join(format!("php-fpm-{v}.conf"));
+        fs::write(&conf, fpm_config(v))?;
+        let fpm = paths::tool_dir("php").join(v).join("php-fpm");
+        let out = Command::new(&fpm)
+            .arg("--fpm-config")
+            .arg(&conf)
+            .output()
+            .with_context(|| format!("starting {}", fpm.display()))?;
+        if !out.status.success() {
+            bail!(
+                "php-fpm {v} failed to start: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+    }
+
+    let file = paths::home().join("Caddyfile");
+    fs::write(&file, caddyfile(&cfg, &sites))?;
+    let caddy = caddy_binary()?;
+    let mut cmd = Command::new(&caddy);
+    if is_running() {
+        cmd.args([
+            "reload",
+            "--adapter",
+            "caddyfile",
+            "--address",
+            &admin_address(),
+            "--config",
+        ])
+        .arg(&file);
+    } else {
+        cmd.args(["start", "--adapter", "caddyfile", "--pidfile"])
+            .arg(caddy_pidfile())
+            .arg("--config")
+            .arg(&file);
+    }
+    // Not a pipe: `caddy start` leaves a background process holding it, so reading to EOF would hang.
+    let log = run.join("caddy-cmd.log");
+    let status = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(fs::File::create(&log)?)
+        .stderr(fs::File::options().append(true).open(&log)?)
+        .status()
+        .with_context(|| format!("running {}", caddy.display()))?;
+    if !status.success() {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        let tail: Vec<&str> = text.lines().rev().take(5).collect();
+        bail!(
+            "caddy failed: {}",
+            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+        );
+    }
+    Ok(sites)
+}
+
+/// Stop Caddy and every php-fpm pool.
+pub fn stop() -> Result<()> {
+    let run = run_dir();
+    if is_running() {
+        let caddy = caddy_binary()?;
+        let out = Command::new(&caddy)
+            .args(["stop", "--address", &admin_address()])
+            .output()?;
+        if !out.status.success() {
+            bail!(
+                "caddy stop failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+    }
+    let _ = fs::remove_file(caddy_pidfile());
+    if let Ok(entries) = fs::read_dir(&run) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with("php-") && name.ends_with(".pid") {
+                if let Ok(pid) = fs::read_to_string(e.path()) {
+                    let _ = Command::new("kill").args(["-QUIT", pid.trim()]).status();
+                }
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn reload_if_running() -> Result<()> {
+    if is_running() {
+        start()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_from_folders() {
+        assert_eq!(site_name("My App_2"), "my-app-2");
+        assert_eq!(site_name("--x--"), "x");
+        assert_eq!(site_name("HBB-Dashboard"), "hbb-dashboard");
+    }
+
+    #[test]
+    fn detects_drivers() {
+        let dir = std::env::temp_dir().join(format!("boca-detect-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("public")).unwrap();
+        assert!(detect(&dir).is_none());
+        fs::write(dir.join("public/index.html"), "").unwrap();
+        assert_eq!(detect(&dir).unwrap().0, Driver::Static);
+        fs::write(dir.join("public/index.php"), "").unwrap();
+        assert_eq!(detect(&dir).unwrap().0, Driver::Php);
+        fs::write(dir.join("artisan"), "").unwrap();
+        assert_eq!(detect(&dir).unwrap(), (Driver::Laravel, dir.join("public")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn caddyfile_quotes_paths_and_routes_php() {
+        let cfg = Config {
+            https_port: 8443,
+            ..Config::default()
+        };
+        let sites = vec![
+            Site {
+                name: "app".into(),
+                path: "/x/app".into(),
+                driver: Driver::Laravel,
+                root: "/x/my app/public".into(),
+                php: Some("8.4.1".into()),
+                url: String::new(),
+            },
+            Site {
+                name: "docs".into(),
+                path: "/x/docs".into(),
+                driver: Driver::Static,
+                root: "/x/docs".into(),
+                php: None,
+                url: String::new(),
+            },
+        ];
+        let c = caddyfile(&cfg, &sites);
+        assert!(c.contains("https_port 8443"));
+        assert!(c.contains("app.test {\n\troot * \"/x/my app/public\""));
+        assert!(c.contains("php_fastcgi \"unix/") && c.contains("php-8.4.1.sock\""));
+        let docs = &c[c.find("docs.test").unwrap()..];
+        assert!(!docs.contains("php_fastcgi"));
+    }
+}

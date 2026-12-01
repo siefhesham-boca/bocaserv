@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{php_ext, shims, versions};
+use bocaserv_core::{php_ext, shims, sites, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -39,6 +39,24 @@ enum Command {
     Which { tool: Tool },
     /// Create the php/composer/node/npm/npx shims and show how to add them to PATH
     Shims,
+    /// Serve every project folder inside PATH (default: current folder) as <folder>.test
+    Park { path: Option<std::path::PathBuf> },
+    /// Stop serving the projects inside PATH (default: current folder)
+    Unpark { path: Option<std::path::PathBuf> },
+    /// Serve the current folder as <name>.test (default: the folder name)
+    Link { name: Option<String> },
+    /// Stop serving a linked site
+    Unlink { name: String },
+    /// List sites with their URL, type and PHP version
+    Sites,
+    /// Start (or refresh) the web server and PHP pools
+    Start,
+    /// Stop the web server and PHP pools
+    Stop,
+    /// Restart the web server and PHP pools
+    Restart,
+    /// Change a setting: tld, http-port, https-port
+    Config { key: String, value: String },
     /// PHP-specific commands
     Php {
         #[command(subcommand)]
@@ -153,6 +171,45 @@ fn run(command: Command) -> Result<()> {
             let v = versions::resolve(tool, &std::env::current_dir()?)?;
             println!("{tool} {} (from {})", v.version, v.source);
         }
+        Command::Park { path } => {
+            let dir = path.unwrap_or(std::env::current_dir()?);
+            sites::park(&dir)?;
+            println!("Parked {}", dir.display());
+            print_sites()?;
+        }
+        Command::Unpark { path } => {
+            let dir = path.unwrap_or(std::env::current_dir()?);
+            sites::unpark(&dir)?;
+            println!("Unparked {}", dir.display());
+        }
+        Command::Link { name } => {
+            let name = sites::link(&std::env::current_dir()?, name.as_deref())?;
+            println!("Linked {name}");
+            print_sites()?;
+        }
+        Command::Unlink { name } => {
+            sites::unlink(&name)?;
+            println!("Unlinked {name}");
+        }
+        Command::Sites => print_sites()?,
+        Command::Start => {
+            sites::start()?;
+            println!("Started");
+            print_sites()?;
+        }
+        Command::Stop => {
+            sites::stop()?;
+            println!("Stopped");
+        }
+        Command::Restart => {
+            sites::stop()?;
+            sites::start()?;
+            println!("Restarted");
+        }
+        Command::Config { key, value } => {
+            sites::set(&key, &value)?;
+            println!("{key} = {value}");
+        }
         Command::Shims => {
             let dir = shims::install(&std::env::current_exe()?)?;
             println!("Shims created in {}", dir.display());
@@ -193,4 +250,28 @@ fn installed_php(spec: Option<String>) -> Result<String> {
             "no installed PHP matches '{spec}' (install one with `boca install php {spec}`)"
         )
     })
+}
+
+fn print_sites() -> Result<()> {
+    let list = sites::list()?;
+    if list.is_empty() {
+        println!("No sites yet: `boca park` a folder of projects or `boca link` one project.");
+    }
+    for s in list {
+        let php = s
+            .php
+            .map(|v| format!("PHP {v}"))
+            .unwrap_or_else(|| "static".into());
+        println!(
+            "{:<32} {:<8} {:<10} {}",
+            s.url,
+            format!("{:?}", s.driver).to_lowercase(),
+            php,
+            s.path.display()
+        );
+    }
+    if !sites::is_running() {
+        println!("(not running: `boca start`)");
+    }
+    Ok(())
 }

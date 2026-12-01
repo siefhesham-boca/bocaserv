@@ -9,7 +9,7 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 | 2 | ✅ Tool registry + downloader: list versions, download, checksum verify, extract. Caddy, Node, Composer, PHP | `boca install caddy` / `node 22` / `php 8.3` work, checksum mismatch rejected |
 | 2b | ✅ PHP extensions: per-version list, custom builds via static-php-cli `spc`, add/remove = rebuild and swap | `boca php ext add intl --php 8.4` rebuilds and `php -m` shows intl; remove takes it out |
 | 3 | ✅ Shims + version resolution | `php -v` / `node -v` differ per project folder |
-| 4 | Sites: park/link, driver detect, Caddyfile generation, php-fpm per version, start/stop/reload | `http://app.test` (via hosts for now) serves a Laravel app on its pinned PHP |
+| 4 | ✅ Sites: park/link, driver detect, Caddyfile generation, php-fpm per version, start/stop/reload | `http://app.test` (via hosts for now) serves a Laravel app on its pinned PHP |
 | 5 | Privileged helper (macOS osascript), `.test` DNS responder + resolver, `caddy trust` | `https://app.test` valid cert, no hosts edits |
 | 6 | `.env` updater with backup, dry-run, diff | tests on sample .env files keep comments/order |
 | 7 | Doctor command | fresh-user path goes green |
