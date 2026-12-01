@@ -14,6 +14,13 @@ Each release's notes on GitHub are taken from its section here.
   PHP, Node or Composer) instead of asking you to edit your shell profile.
 - Windows: project folders were stored as `\\?\D:\…`, which broke serving sites; paths in the web server config now use `/`.
 - Checksum lists are fetched with one retry, and a missing checksum now shows what was received.
+- Windows: `boca service start postgres` never returned (the server kept the command's output pipe open).
+- Linux: installing PostgreSQL on a system older than glibc 2.36 (e.g. Ubuntu 22.04) now says so up front instead
+  of failing when the database starts.
+
+### Known limitations
+- PostgreSQL on Linux needs glibc 2.36 or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+); its builds don't run on
+  Ubuntu 22.04.
 
 ## [0.1.0] - 2026-12-01
 

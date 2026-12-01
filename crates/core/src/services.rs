@@ -263,16 +263,19 @@ pub fn stop_all() -> Result<()> {
 }
 
 fn check(cmd: &mut Command, what: &str) -> Result<()> {
-    let out = cmd
+    // Output goes to a file, not a pipe: servers these commands start (pg_ctl -> postgres on Windows) inherit the
+    // handles, and a pipe would then never close.
+    fs::create_dir_all(paths::tmp())?;
+    let out_path = paths::tmp().join("service-command.log");
+    let file = fs::File::create(&out_path)?;
+    let status = cmd
         .stdin(Stdio::null())
-        .output()
+        .stdout(file.try_clone()?)
+        .stderr(file)
+        .status()
         .with_context(|| what.to_string())?;
-    if !out.status.success() {
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+    if !status.success() {
+        let text = fs::read_to_string(&out_path).unwrap_or_default();
         let tail: Vec<&str> = text.lines().rev().take(8).collect();
         bail!(
             "{what} failed:\n{}",

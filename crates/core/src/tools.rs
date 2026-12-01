@@ -750,6 +750,9 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
             unpack: Unpack::TarGz { strip: 0 },
         }],
         Tool::Postgres => {
+            if os == "unknown-linux-gnu" {
+                check_glibc(2, 36, "PostgreSQL")?;
+            }
             let url = format!(
                 "https://github.com/theseus-rs/postgresql-binaries/releases/download/{version}/postgresql-{version}-{arch}-{os}.tar.gz"
             );
@@ -880,6 +883,31 @@ pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
 }
 
 /// GET a small text file; one retry, since a dropped or odd response would otherwise fail a whole install.
+/// Prebuilt Linux binaries that need a newer glibc fail only when run; say so before downloading.
+fn check_glibc(major: u32, minor: u32, what: &str) -> Result<()> {
+    let out = std::process::Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output();
+    let text = out
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+    match glibc_version(&text) {
+        Some(v) if v < (major, minor) => bail!(
+            "{what} needs glibc {major}.{minor} or newer (Ubuntu 23.04+, Debian 12+, Fedora 37+); this system has {}.{}",
+            v.0,
+            v.1
+        ),
+        _ => Ok(()), // newer, or not glibc / unknown: let it try
+    }
+}
+
+/// "glibc 2.35" -> (2, 35)
+fn glibc_version(text: &str) -> Option<(u32, u32)> {
+    let (maj, min) = text.trim().strip_prefix("glibc ")?.split_once('.')?;
+    let min = min.split('.').next()?;
+    Some((maj.parse().ok()?, min.parse().ok()?))
+}
+
 fn get_text(url: &str) -> Result<String> {
     let once = || -> Result<String> {
         get(url)
@@ -972,6 +1000,14 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_glibc_version() {
+        assert_eq!(glibc_version("glibc 2.35\n"), Some((2, 35)));
+        assert_eq!(glibc_version("glibc 2.39.1"), Some((2, 39)));
+        assert!(glibc_version("2.35").is_none());
+        assert!(glibc_version("").is_none());
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

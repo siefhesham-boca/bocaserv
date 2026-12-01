@@ -44,10 +44,11 @@ jobs:
   # End-to-end on each OS: install real tools, serve a PHP site, run a database, query it.
   smoke:
     needs: test
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-latest, ubuntu-22.04, windows-latest]
+        platform: [macos-latest, ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.platform }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
