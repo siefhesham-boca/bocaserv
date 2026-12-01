@@ -56,8 +56,23 @@ pub fn target(name: &str, cwd: &Path) -> Result<(PathBuf, Vec<OsString>, PathBuf
     };
     let v = versions::resolve(tool, cwd)?;
     let dir = paths::tool_dir(tool.name()).join(&v.version);
-    let program = dir.join(rel);
     let mut args = Vec::new();
+    // Windows layouts: php.exe and node.exe at the top; npm/npx are .cmd wrappers, so run their JS with node.
+    let program = if cfg!(windows) {
+        if tool == Tool::Node && name != "node" {
+            args.push(
+                dir.join(format!("node_modules/npm/bin/{name}-cli.js"))
+                    .into_os_string(),
+            );
+        }
+        dir.join(crate::proc::exe(if tool == Tool::Php {
+            "php"
+        } else {
+            "node"
+        }))
+    } else {
+        dir.join(rel)
+    };
     if name == "composer" {
         let composer = versions::resolve(Tool::Composer, cwd)?;
         args.push(
@@ -72,7 +87,7 @@ pub fn target(name: &str, cwd: &Path) -> Result<(PathBuf, Vec<OsString>, PathBuf
 }
 
 fn program_dir(dir: &Path, tool: Tool) -> PathBuf {
-    if tool == Tool::Node {
+    if tool == Tool::Node && !cfg!(windows) {
         dir.join("bin")
     } else {
         dir.to_path_buf()

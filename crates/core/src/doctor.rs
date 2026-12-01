@@ -78,10 +78,20 @@ pub fn checks() -> Vec<Check> {
     });
 
     let cfg = sites::load().unwrap_or_default();
-    let probe = format!("bocaserv-doctor.{}:80", cfg.tld);
-    let resolves = probe
-        .to_socket_addrs()
-        .is_ok_and(|mut a| a.any(|a| a.ip().is_loopback()));
+    let local = |name: &str| {
+        format!("{name}:80")
+            .to_socket_addrs()
+            .is_ok_and(|mut a| a.any(|a| a.ip().is_loopback()))
+    };
+    let resolves = if p.os == Os::Windows {
+        // Windows uses the hosts file, so check every site's name (they are added by the admin setup).
+        sites::list()
+            .unwrap_or_default()
+            .iter()
+            .all(|s| local(&format!("{}.{}", s.name, cfg.tld)))
+    } else {
+        local(&format!("bocaserv-doctor.{}", cfg.tld))
+    };
     out.push(Check {
         name: format!(".{} domains", cfg.tld),
         ok: resolves,
@@ -153,6 +163,22 @@ pub fn checks() -> Vec<Check> {
             fix: (!clt).then(|| Fix::Manual("run `xcode-select --install`".into())),
             required: false,
         });
+    } else {
+        // Redis and custom PHP builds compile on this machine.
+        let have = |c: &str| {
+            Command::new("sh")
+                .args(["-c", &format!("command -v {c}")])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        let ok = have("cc") && have("make");
+        out.push(Check {
+            name: "Build tools (Redis, custom PHP extensions)".into(),
+            ok,
+            detail: if ok { "cc and make found".into() } else { "cc or make missing".into() },
+            fix: (!ok).then(|| Fix::Manual("install them: `sudo apt install build-essential` (Debian/Ubuntu) or `sudo dnf groupinstall \"Development Tools\"` (Fedora)".into())),
+            required: false,
+        });
     }
     out
 }
@@ -208,12 +234,29 @@ fn ca_trusted(cert: &std::path::Path) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn ca_trusted(cert: &std::path::Path) -> bool {
-    // shortcut: compares against the Debian/Ubuntu bundle only; other distros come with the Linux phase.
+    // certutil -verify fails with an untrusted root; it succeeds once the root is in the machine's store.
+    Command::new("certutil")
+        .args(["-verify", "-urlfetch"])
+        .arg(cert)
+        .output()
+        .is_ok_and(|o| {
+            o.status.success()
+                && !String::from_utf8_lossy(&o.stdout).contains("CERT_TRUST_IS_UNTRUSTED_ROOT")
+        })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn ca_trusted(cert: &std::path::Path) -> bool {
+    // The combined bundle on Debian/Ubuntu, or Fedora/RHEL's.
     let Ok(ours) = std::fs::read_to_string(cert) else {
         return false;
     };
-    std::fs::read_to_string("/etc/ssl/certs/ca-certificates.crt")
-        .is_ok_and(|b| b.contains(ours.trim()))
+    [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ]
+    .iter()
+    .any(|b| std::fs::read_to_string(b).is_ok_and(|b| b.contains(ours.trim())))
 }

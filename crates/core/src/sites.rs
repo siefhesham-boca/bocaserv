@@ -262,12 +262,33 @@ pub(crate) fn run_dir() -> PathBuf {
     paths::home().join("run")
 }
 
-fn fpm_socket(version: &str) -> PathBuf {
-    run_dir().join(format!("php-{version}.sock"))
+/// Where Caddy reaches a PHP version: a php-fpm unix socket (macOS/Linux) or a php-cgi TCP port (Windows).
+fn fastcgi_address(version: &str) -> String {
+    if cfg!(windows) {
+        format!("127.0.0.1:{}", fastcgi_port(version))
+    } else {
+        format!(
+            "unix/{}",
+            run_dir().join(format!("php-{version}.sock")).display()
+        )
+    }
+}
+
+/// A stable port per PHP version in 9000–9899 (Windows php-cgi only).
+fn fastcgi_port(version: &str) -> u16 {
+    let h = version
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    9000 + (h % 900) as u16
 }
 
 fn admin_address() -> String {
-    format!("unix/{}", run_dir().join("caddy-admin.sock").display())
+    if cfg!(windows) {
+        // No unix sockets for Caddy's admin API on Windows.
+        "localhost:2119".into()
+    } else {
+        format!("unix/{}", run_dir().join("caddy-admin.sock").display())
+    }
 }
 
 /// The Caddyfile for `sites`. Paths are quoted: the macOS data folder has a space in it.
@@ -290,7 +311,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
             s.root.display()
         );
         if let Some(v) = &s.php {
-            out += &format!("\tphp_fastcgi \"unix/{}\"\n", fpm_socket(v).display());
+            out += &format!("\tphp_fastcgi \"{}\"\n", fastcgi_address(v));
         }
         out += "\tfile_server\n}\n";
     }
@@ -304,18 +325,12 @@ fn fpm_config(version: &str) -> String {
          [www]\nlisten = {sock}\npm = dynamic\npm.max_children = 8\npm.start_servers = 1\n\
          pm.min_spare_servers = 1\npm.max_spare_servers = 3\nclear_env = no\ncatch_workers_output = yes\n",
         run = run.display(),
-        sock = fpm_socket(version).display(),
+        sock = run.join(format!("php-{version}.sock")).display(),
     )
 }
 
 pub(crate) fn pid_alive(pidfile: &Path) -> bool {
-    let Ok(pid) = fs::read_to_string(pidfile) else {
-        return false;
-    };
-    Command::new("kill")
-        .args(["-0", pid.trim()])
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::proc::pidfile_alive(pidfile)
 }
 
 fn caddy_pidfile() -> PathBuf {
@@ -330,14 +345,50 @@ fn caddy_binary() -> Result<PathBuf> {
     let v = tools::installed(Tool::Caddy)?
         .pop()
         .ok_or_else(|| anyhow!("Caddy is not installed (run `boca install caddy`)"))?;
-    Ok(paths::tool_dir("caddy").join(v).join("caddy"))
+    Ok(paths::tool_dir("caddy")
+        .join(v)
+        .join(crate::proc::exe("caddy")))
 }
 
-/// Start (or update) Caddy and the php-fpm pools the sites need.
-pub fn start() -> Result<Vec<Site>> {
-    if !cfg!(unix) {
-        bail!("serving sites is not supported on Windows yet");
+/// Start one PHP version's FastCGI server: php-fpm (daemonizes itself) or, on Windows, php-cgi.
+fn start_php(version: &str, run: &Path) -> Result<()> {
+    let pidfile = run.join(format!("php-{version}.pid"));
+    if pid_alive(&pidfile) {
+        return Ok(());
     }
+    let dir = paths::tool_dir("php").join(version);
+    if cfg!(windows) {
+        // shortcut: one php-cgi process serves one request at a time; fine for local development.
+        let child = Command::new(dir.join("php-cgi.exe"))
+            .args(["-b", &fastcgi_address(version)])
+            .env("PHP_FCGI_MAX_REQUESTS", "0")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(fs::File::create(run.join(format!("php-{version}.log")))?)
+            .spawn()
+            .with_context(|| format!("starting php-cgi {version}"))?;
+        fs::write(&pidfile, child.id().to_string())?;
+        return Ok(());
+    }
+    let conf = run.join(format!("php-fpm-{version}.conf"));
+    fs::write(&conf, fpm_config(version))?;
+    let fpm = dir.join("php-fpm");
+    let out = Command::new(&fpm)
+        .arg("--fpm-config")
+        .arg(&conf)
+        .output()
+        .with_context(|| format!("starting {}", fpm.display()))?;
+    if !out.status.success() {
+        bail!(
+            "php-fpm {version} failed to start: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Start (or update) Caddy and the PHP servers the sites need.
+pub fn start() -> Result<Vec<Site>> {
     let cfg = load()?;
     let sites = list()?;
     let run = run_dir();
@@ -356,30 +407,13 @@ pub fn start() -> Result<Vec<Site>> {
     }
     let versions: BTreeSet<&String> = sites.iter().filter_map(|s| s.php.as_ref()).collect();
     for v in &versions {
-        let pidfile = run.join(format!("php-{v}.pid"));
-        if pid_alive(&pidfile) {
-            continue;
-        }
-        let conf = run.join(format!("php-fpm-{v}.conf"));
-        fs::write(&conf, fpm_config(v))?;
-        let fpm = paths::tool_dir("php").join(v).join("php-fpm");
-        let out = Command::new(&fpm)
-            .arg("--fpm-config")
-            .arg(&conf)
-            .output()
-            .with_context(|| format!("starting {}", fpm.display()))?;
-        if !out.status.success() {
-            bail!(
-                "php-fpm {v} failed to start: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
+        start_php(v, &run)?;
     }
 
-    // DNS responder for *.<tld>, a detached `boca __dns` process.
-    // shortcut: spawns the current executable, so the GUI must call the bundled `boca` CLI for this (phase 8).
+    // DNS responder for *.<tld>, a detached `__dns` process of this same binary (CLI or app).
+    // Windows resolves .test through the hosts file instead (written by the admin setup).
     let dns_pid = run.join("dns.pid");
-    if !pid_alive(&dns_pid) {
+    if !cfg!(windows) && !pid_alive(&dns_pid) {
         let child = Command::new(std::env::current_exe()?)
             .args(["__dns", &cfg.tld, &crate::dns::PORT.to_string()])
             .stdin(std::process::Stdio::null())
@@ -429,7 +463,7 @@ pub fn start() -> Result<Vec<Site>> {
     Ok(sites)
 }
 
-/// Stop Caddy and every php-fpm pool.
+/// Stop Caddy, the DNS responder and every PHP server.
 pub fn stop() -> Result<()> {
     let run = run_dir();
     if is_running() {
@@ -447,7 +481,7 @@ pub fn stop() -> Result<()> {
     let _ = fs::remove_file(caddy_pidfile());
     let dns_pid = run.join("dns.pid");
     if let Ok(pid) = fs::read_to_string(&dns_pid) {
-        let _ = Command::new("kill").arg(pid.trim()).status();
+        crate::proc::stop(&pid, None);
         let _ = fs::remove_file(&dns_pid);
     }
     if let Ok(entries) = fs::read_dir(&run) {
@@ -455,7 +489,7 @@ pub fn stop() -> Result<()> {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with("php-") && name.ends_with(".pid") {
                 if let Ok(pid) = fs::read_to_string(e.path()) {
-                    let _ = Command::new("kill").args(["-QUIT", pid.trim()]).status();
+                    crate::proc::stop(&pid, Some("QUIT"));
                 }
                 let _ = fs::remove_file(e.path());
             }

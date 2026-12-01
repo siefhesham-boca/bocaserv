@@ -56,8 +56,8 @@ fn data_dir(tool: Tool, version: &str) -> PathBuf {
 pub(crate) fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
     let dir = paths::tool_dir(tool.name()).join(version);
     match tool {
-        Tool::Mailpit => dir.join(name),
-        _ => dir.join("bin").join(name),
+        Tool::Mailpit => dir.join(crate::proc::exe(name)),
+        _ => dir.join("bin").join(crate::proc::exe(name)),
     }
 }
 
@@ -111,19 +111,30 @@ pub fn start(tool: Tool) -> Result<()> {
                     "initializing MySQL",
                 )?;
             }
-            check(
-                Command::new(bin(tool, &v, "mysqld"))
+            let mut mysqld = Command::new(bin(tool, &v, "mysqld"));
+            mysqld
+                .arg(format!("--basedir={}", base.display()))
+                .arg(format!("--datadir={}", data.display()))
+                .arg(format!("--port={port}"))
+                .arg("--bind-address=127.0.0.1")
+                .arg("--mysqlx=OFF")
+                .arg(format!("--pid-file={}", pid.display()))
+                .arg(format!("--log-error={}", log.display()));
+            if cfg!(windows) {
+                // No --daemonize on Windows: run it in the background ourselves.
+                mysqld
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .context("starting MySQL")?;
+                wait_for(&pid)?;
+            } else {
+                mysqld
                     .arg("--daemonize")
-                    .arg(format!("--basedir={}", base.display()))
-                    .arg(format!("--datadir={}", data.display()))
-                    .arg(format!("--port={port}"))
-                    .arg("--bind-address=127.0.0.1")
-                    .arg("--mysqlx=OFF")
-                    .arg(format!("--socket={}", run.join("mysql.sock").display()))
-                    .arg(format!("--pid-file={}", pid.display()))
-                    .arg(format!("--log-error={}", log.display())),
-                "starting MySQL",
-            )?;
+                    .arg(format!("--socket={}", run.join("mysql.sock").display()));
+                check(&mut mysqld, "starting MySQL")?;
+            }
         }
         Tool::Postgres => {
             if !data.exists() {
@@ -143,10 +154,14 @@ pub fn start(tool: Tool) -> Result<()> {
                     .arg("-l")
                     .arg(&log)
                     .arg("-o")
-                    .arg(format!(
-                        "-p {port} -c listen_addresses=127.0.0.1 -k '{}'",
-                        run.display()
-                    ))
+                    .arg(if cfg!(windows) {
+                        format!("-p {port} -c listen_addresses=127.0.0.1")
+                    } else {
+                        format!(
+                            "-p {port} -c listen_addresses=127.0.0.1 -k '{}'",
+                            run.display()
+                        )
+                    })
                     .args(["-w", "start"]),
                 "starting PostgreSQL",
             )?;
@@ -215,10 +230,19 @@ pub fn stop(tool: Tool) -> Result<()> {
         )?;
     } else {
         let id = fs::read_to_string(&pid)?;
-        check(
-            Command::new("kill").arg(id.trim()),
-            &format!("stopping {tool}"),
-        )?;
+        let mysql_shutdown = tool == Tool::Mysql
+            && version(tool).is_some_and(|v| {
+                // Clean shutdown through the server itself (works the same on Windows, where there are no signals).
+                let p = port(tool, &sites::load().unwrap_or_default()).to_string();
+                Command::new(bin(tool, &v, "mysqladmin"))
+                    .args(["-h", "127.0.0.1", "-P", &p, "-u", "root", "shutdown"])
+                    .stdin(Stdio::null())
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            });
+        if !mysql_shutdown {
+            crate::proc::stop(&id, None);
+        }
         // Wait for a clean shutdown (MySQL flushes its data first).
         for _ in 0..100 {
             if !pid_alive(&pid) {

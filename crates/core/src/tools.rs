@@ -92,6 +92,10 @@ impl FromStr for Tool {
 /// Versions available to install, oldest first.
 pub fn available(tool: Tool) -> Result<Vec<String>> {
     let mut v = match tool {
+        Tool::Php if platform().os == Os::Windows => windows_php_releases()?
+            .into_iter()
+            .map(|(v, _, _)| v)
+            .collect(),
         Tool::Php => {
             let names: Vec<String> = get_json::<Vec<Listing>>(&format!("{PHP_BASE}/?format=json"))?
                 .into_iter()
@@ -104,6 +108,7 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             let (os, arch) = os_arch(tool)?;
             let key = match os {
                 "darwin" => format!("osx-{arch}-tar"),
+                "win" => format!("win-{arch}-zip"),
                 _ => format!("{os}-{arch}"),
             };
             get_json::<Vec<NodeRelease>>("https://nodejs.org/dist/index.json")?
@@ -121,6 +126,20 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             .collect(),
         Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
         // Only the version on the download page: that page is where its checksums are published.
+        Tool::Heidisql if platform().os == Os::Windows => {
+            let page = get_text("https://www.heidisql.com/download.php")?;
+            let end = page
+                .find("_64_Portable.zip")
+                .ok_or_else(|| anyhow!("no Windows build on heidisql.com"))?;
+            let start = page[..end]
+                .rfind("HeidiSQL_")
+                .map(|i| i + "HeidiSQL_".len())
+                .unwrap_or(end);
+            vec![page[start..end].to_string()]
+                .into_iter()
+                .filter(|v| is_stable(v))
+                .collect()
+        }
         Tool::Heidisql => {
             os_arch(tool)?;
             heidisql_latest()?.into_iter().map(|(v, _)| v).collect()
@@ -196,10 +215,17 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
                 Unpack::File(name) => fs::rename(&file, staging.join(name))?,
                 Unpack::Source => build_redis(&file, &staging)?,
                 Unpack::MacZip => unzip_mac(&file, &staging)?,
+                Unpack::Zip { strip } => extract_zip(&file, &staging, strip)?,
             }
             let _ = fs::remove_file(&file);
         }
-        if tool == Tool::Php {
+        if tool == Tool::Php && platform().os == Os::Windows {
+            // Windows PHP ships its extensions as DLLs, all off: write a php.ini that turns on the common ones.
+            crate::php_ext::windows_write_ini(
+                &staging,
+                &crate::php_ext::WINDOWS_DEFAULT_EXTS.map(String::from),
+            )?;
+        } else if tool == Tool::Php {
             // Record what the prebuilt "common" build contains, so extensions can be added/removed later.
             let exts: Vec<String> = get_json(&format!("{PHP_BASE}/build-extensions.json"))?;
             fs::write(
@@ -270,6 +296,10 @@ enum Unpack {
     Source,
     /// A macOS .zip holding an .app bundle (extracted with the system's ditto).
     MacZip,
+    /// A .zip (Windows builds), dropping the first `strip` path components.
+    Zip {
+        strip: usize,
+    },
 }
 
 /// (version, sha256) of the macOS HeidiSQL build listed on heidisql.com/download.php, which publishes the digest
@@ -323,20 +353,41 @@ pub fn install_from_file(tool: Tool, file: &Path) -> Result<String> {
     if tool != Tool::Mysql {
         bail!("installing from a file is only needed for MySQL");
     }
-    let (_, arch) = os_arch(tool)?;
+    let (os, arch) = os_arch(tool)?;
     let name = file
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
+    // macOS: mysql-8.4.8-macos15-arm64.tar.gz; Linux: mysql-8.4.8-linux-glibc2.28-x86_64.tar.xz
+    let (ext, marker, example) = if os == "winx64" {
+        // Windows: mysql-8.4.8-winx64.zip
+        ("zip", "-", "mysql-8.4.8-winx64.zip".to_string())
+    } else if os == "macos" {
+        (
+            "tar.gz",
+            "-macos",
+            format!("mysql-8.4.8-macos15-{arch}.tar.gz"),
+        )
+    } else {
+        (
+            "tar.xz",
+            "-linux-glibc",
+            format!("mysql-8.4.8-linux-glibc2.28-{arch}.tar.xz"),
+        )
+    };
     let version = name
         .strip_prefix("mysql-")
-        .and_then(|r| r.strip_suffix(&format!("-{arch}.tar.gz")))
-        .and_then(|r| r.split_once("-macos"))
+        .and_then(|r| {
+            if ext == "zip" {
+                r.strip_suffix("-winx64.zip").map(|v| (v, ""))
+            } else {
+                r.strip_suffix(&format!("-{arch}.{ext}"))
+                    .and_then(|r| r.split_once(marker))
+            }
+        })
         .map(|(v, _)| v.to_string())
         .filter(|v| is_stable(v))
-        .ok_or_else(|| {
-            anyhow!("expected a file named like mysql-8.4.7-macos15-{arch}.tar.gz, got '{name}'")
-        })?;
+        .ok_or_else(|| anyhow!("expected a file named like {example}, got '{name}'"))?;
     let dest = paths::tool_dir(tool.name()).join(&version);
     if dest.exists() {
         return Ok(version);
@@ -344,8 +395,32 @@ pub fn install_from_file(tool: Tool, file: &Path) -> Result<String> {
     let staging = paths::tmp().join(format!("{tool}-{version}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
-    let result = extract_tar_gz(file, &staging, 1).and_then(|_| {
-        if !staging.join("bin/mysqld").is_file() {
+    let extracted = if ext == "zip" {
+        extract_zip(file, &staging, 1)
+    } else if ext == "tar.gz" {
+        extract_tar_gz(file, &staging, 1)
+    } else {
+        // .tar.xz: every Linux has tar with xz support, so use it rather than adding a decompressor.
+        let ok = std::process::Command::new("tar")
+            .arg("-xJf")
+            .arg(file)
+            .arg("-C")
+            .arg(&staging)
+            .arg("--strip-components=1")
+            .status()?
+            .success();
+        if ok {
+            Ok(())
+        } else {
+            Err(anyhow!("extracting {name} failed"))
+        }
+    };
+    let result = extracted.and_then(|_| {
+        if !staging
+            .join("bin")
+            .join(crate::proc::exe("mysqld"))
+            .is_file()
+        {
             bail!("{name} does not contain bin/mysqld");
         }
         fs::create_dir_all(dest.parent().unwrap())?;
@@ -436,8 +511,25 @@ struct Artifact {
 /// The (os, arch) names each source uses in its file names.
 fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
     let p = platform();
-    if p.os == Os::Windows && tool != Tool::Composer {
-        bail!("installing {tool} on Windows is not supported yet");
+    let arm = match p.arch {
+        "aarch64" => true,
+        "x86_64" => false,
+        other => bail!("unsupported CPU architecture: {other}"),
+    };
+    if p.os == Os::Windows {
+        return Ok(match tool {
+            Tool::Php => ("win", "x64"),
+            Tool::Node => ("win", if arm { "arm64" } else { "x64" }),
+            Tool::Caddy => ("windows", if arm { "arm64" } else { "amd64" }),
+            Tool::Mailpit => ("windows", if arm { "arm64" } else { "amd64" }),
+            Tool::Postgres => ("pc-windows-msvc", if arm { "aarch64" } else { "x86_64" }),
+            Tool::Mysql => ("winx64", "x64"),
+            Tool::Heidisql => ("win64", "x64"),
+            Tool::Composer => ("", ""),
+            Tool::Redis => {
+                bail!("Redis has no official Windows build; use it through WSL, or Memurai")
+            }
+        });
     }
     let arm = match p.arch {
         "aarch64" => true,
@@ -478,17 +570,124 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             },
             if arm { "aarch64" } else { "x86_64" },
         ),
-        Tool::Mysql => {
-            if !mac {
-                // shortcut: Linux MySQL ships as .tar.xz; added with the Linux phase.
-                bail!("installing MySQL on Linux is not supported yet");
-            }
-            ("macos", if arm { "arm64" } else { "x86_64" })
-        }
+        Tool::Mysql if mac => ("macos", if arm { "arm64" } else { "x86_64" }),
+        Tool::Mysql => ("linux", if arm { "aarch64" } else { "x86_64" }),
     })
 }
 
+/// Windows builds: zips from the same official sources (PHP from windows.php.net).
+fn windows_artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
+    let (os, arch) = os_arch(tool)?;
+    Ok(match tool {
+        Tool::Php => {
+            let (path, sha) = windows_php_releases()?
+                .into_iter()
+                .find(|(v, _, _)| v == version)
+                .map(|(_, p, s)| (p, s))
+                .ok_or_else(|| anyhow!("PHP {version} is not on windows.php.net (only the newest patch of each line is)"))?;
+            vec![Artifact {
+                url: format!("https://windows.php.net/downloads/releases/{path}"),
+                checksum: Checksum::Sha256(sha),
+                unpack: Unpack::Zip { strip: 0 },
+            }]
+        }
+        Tool::Node => {
+            let base = format!("https://nodejs.org/dist/v{version}");
+            let file = format!("node-v{version}-{os}-{arch}.zip");
+            let sums = get_text(&format!("{base}/SHASUMS256.txt"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha256(checksum_for(&sums, &file)?),
+                url: format!("{base}/{file}"),
+                unpack: Unpack::Zip { strip: 1 },
+            }]
+        }
+        Tool::Caddy => {
+            let base = format!("https://github.com/caddyserver/caddy/releases/download/v{version}");
+            let file = format!("caddy_{version}_{os}_{arch}.zip");
+            let sums = get_text(&format!("{base}/caddy_{version}_checksums.txt"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha512(checksum_for(&sums, &file)?),
+                url: format!("{base}/{file}"),
+                unpack: Unpack::Zip { strip: 0 },
+            }]
+        }
+        // shortcut: Mailpit publishes no checksums; HTTPS from GitHub releases only.
+        Tool::Mailpit => vec![Artifact {
+            url: format!(
+                "https://github.com/axllent/mailpit/releases/download/v{version}/mailpit-{os}-{arch}.zip"
+            ),
+            checksum: Checksum::None,
+            unpack: Unpack::Zip { strip: 0 },
+        }],
+        Tool::Heidisql => {
+            let file = format!("HeidiSQL_{version}_64_Portable.zip");
+            let sha =
+                digest_on_heidisql_page(&get_text("https://www.heidisql.com/download.php")?, &file)
+                    .ok_or_else(|| anyhow!("no checksum published for {file}"))?;
+            vec![Artifact {
+                url: format!(
+                    "https://github.com/HeidiSQL/HeidiSQL/releases/download/v{version}/{file}"
+                ),
+                checksum: Checksum::Sha256(sha),
+                unpack: Unpack::Zip { strip: 0 },
+            }]
+        }
+        Tool::Mysql => bail!(
+            "MySQL's download site only serves web browsers. Download MySQL {version} from {MYSQL_PAGE} (Microsoft Windows, ZIP Archive), then run `boca install mysql --file <downloaded file>`"
+        ),
+        // Composer and PostgreSQL (tar.gz) use the same artifacts as macOS/Linux.
+        _ => return artifacts_unix(tool, version),
+    })
+}
+
+/// (version, file path, sha256) of the NTS x64 builds listed in windows.php.net's releases.json.
+fn windows_php_releases() -> Result<Vec<(String, String, String)>> {
+    let json: serde_json::Value =
+        get_json("https://windows.php.net/downloads/releases/releases.json")?;
+    let mut out = Vec::new();
+    for (_, line) in json.as_object().into_iter().flatten() {
+        let Some(version) = line.get("version").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let build = line
+            .as_object()
+            .into_iter()
+            .flatten()
+            .find(|(k, _)| k.starts_with("nts-") && k.ends_with("-x64"));
+        if let Some((_, b)) = build
+            && let (Some(path), Some(sha)) = (
+                b.pointer("/zip/path").and_then(|p| p.as_str()),
+                b.pointer("/zip/sha256").and_then(|s| s.as_str()),
+            )
+        {
+            out.push((version.to_string(), path.to_string(), sha.to_lowercase()));
+        }
+    }
+    Ok(out)
+}
+
+/// The sha256 heidisql.com publishes next to `file` (`data-digest="sha256:…"`).
+fn digest_on_heidisql_page(page: &str, file: &str) -> Option<String> {
+    let after = &page[page.find(file)?..];
+    let digest = after
+        .split("data-digest=\"sha256:")
+        .nth(1)?
+        .get(..64)?
+        .to_lowercase();
+    digest
+        .bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then_some(digest)
+}
+
 fn artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
+    if platform().os == Os::Windows {
+        return windows_artifacts(tool, version);
+    }
+    artifacts_unix(tool, version)
+}
+
+fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
     let (os, arch) = os_arch(tool)?;
     Ok(match tool {
         // shortcut: static-php-cli publishes no checksums; we rely on HTTPS only. Verify signatures if they start publishing them.
@@ -579,11 +778,12 @@ fn artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
         }
         // dev.mysql.com only serves browsers, so MySQL is installed from a file the user downloads there.
         Tool::Mysql => bail!(
-            "MySQL's download site only serves web browsers. Download the macOS {} \"Compressed TAR Archive\" of MySQL {version} from {MYSQL_PAGE}, then run `boca install mysql --file <downloaded file>`",
-            if arch == "arm64" {
-                "ARM 64-bit"
-            } else {
-                "x86 64-bit"
+            "MySQL's download site only serves web browsers. Download MySQL {version} from {MYSQL_PAGE} ({}), then run `boca install mysql --file <downloaded file>`",
+            match (os, arch) {
+                ("macos", "arm64") => "macOS, ARM 64-bit, Compressed TAR Archive",
+                ("macos", _) => "macOS, x86 64-bit, Compressed TAR Archive",
+                (_, "aarch64") => "Linux - Generic, glibc, ARM 64-bit, Compressed TAR Archive",
+                _ => "Linux - Generic, glibc, x86 64-bit, Compressed TAR Archive",
             }
         ),
     })
@@ -848,5 +1048,70 @@ mod heidisql_tests {
             "f93137b1658c17dacb9eee8ed20ff0be79578076ee91c6ef140dc9a2ba9617ed"
         );
         assert!(super::heidisql_from_page("no links here").is_none());
+    }
+}
+
+/// Extract a .zip into `dest`, dropping the first `strip` path components. Rejects paths that escape `dest`.
+pub(crate) fn extract_zip(archive: &Path, dest: &Path, strip: usize) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let Some(path) = entry.enclosed_name() else {
+            bail!("unsafe path in archive: {}", entry.name());
+        };
+        let parts: Vec<Component> = path.components().skip(strip).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let out = dest.join(parts.iter().collect::<PathBuf>());
+        if entry.is_dir() {
+            fs::create_dir_all(&out)?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        io::copy(&mut entry, &mut File::create(&out)?)?;
+        #[cfg(unix)]
+        if let Some(mode) = entry.unix_mode() {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&out, fs::Permissions::from_mode(mode))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod zip_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_zip_with_strip() {
+        let dir = std::env::temp_dir().join(format!("boca-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("a.zip");
+        {
+            let mut w = zip::ZipWriter::new(File::create(&archive).unwrap());
+            w.start_file(
+                "node-v1-win-x64/node.exe",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            w.write_all(b"MZ").unwrap();
+            w.finish().unwrap();
+        }
+        extract_zip(&archive, &dir.join("out"), 1).unwrap();
+        assert_eq!(fs::read(dir.join("out/node.exe")).unwrap(), b"MZ");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_windows_heidisql_digest() {
+        let page = r#"<a href="x/HeidiSQL_12.22_64_Portable.zip">Portable</a> <a data-digest="sha256:ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789">"#;
+        assert_eq!(
+            digest_on_heidisql_page(page, "HeidiSQL_12.22_64_Portable.zip").unwrap(),
+            "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+        );
     }
 }

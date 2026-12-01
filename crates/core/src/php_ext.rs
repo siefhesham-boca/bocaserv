@@ -21,6 +21,13 @@ const EXT_CATALOGUE: &str =
 
 /// Extensions a custom build can include on this OS, sorted.
 pub fn available() -> Result<Vec<String>> {
+    if platform().os == Os::Windows {
+        // Windows: the php_<name>.dll files that ship in the newest installed PHP's ext folder.
+        let v = tools::installed(Tool::Php)?
+            .pop()
+            .ok_or_else(|| anyhow!("no PHP installed"))?;
+        return windows_dlls(&paths::tool_dir("php").join(v));
+    }
     let os_key = match platform().os {
         Os::Macos => "Darwin",
         Os::Linux => "Linux",
@@ -57,7 +64,9 @@ pub fn installed(version: &str) -> Result<Vec<String>> {
 /// A running php-fpm keeps the old binary until it restarts.
 pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     if platform().os == Os::Windows {
-        bail!("custom PHP builds are not supported on Windows yet");
+        // Windows extensions are DLLs: switching them is a php.ini change, no build. Restart PHP to apply.
+        windows_write_ini(&php_dir(version)?, exts)?;
+        return Ok(version.to_string());
     }
     if exts.is_empty() {
         bail!("at least one extension is required");
@@ -249,6 +258,59 @@ fn swap_in(staging: &Path, dest: &Path) -> Result<()> {
 fn old_path(dest: &Path) -> PathBuf {
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
     dest.with_file_name(format!(".{name}.old"))
+}
+
+/// Extensions turned on in a fresh Windows PHP: what Laravel and most PHP apps expect.
+pub const WINDOWS_DEFAULT_EXTS: [&str; 15] = [
+    "curl",
+    "exif",
+    "fileinfo",
+    "gd",
+    "intl",
+    "mbstring",
+    "mysqli",
+    "openssl",
+    "pdo_mysql",
+    "pdo_pgsql",
+    "pdo_sqlite",
+    "pgsql",
+    "sodium",
+    "sqlite3",
+    "zip",
+];
+
+/// Names of the php_<name>.dll files in `<php dir>/ext`.
+fn windows_dlls(php_dir: &Path) -> Result<Vec<String>> {
+    let mut out: Vec<String> = fs::read_dir(php_dir.join("ext"))?
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            Some(n.strip_prefix("php_")?.strip_suffix(".dll")?.to_string())
+        })
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// Write `<php dir>/php.ini` from php.ini-development with `exts` switched on (those whose DLL exists),
+/// and record them in extensions.json.
+pub fn windows_write_ini(php_dir: &Path, exts: &[String]) -> Result<()> {
+    let have = windows_dlls(php_dir).unwrap_or_default();
+    let on: Vec<&String> = exts.iter().filter(|e| have.contains(e)).collect();
+    let base = fs::read_to_string(php_dir.join("php.ini-development")).unwrap_or_default();
+    let mut ini = String::from(
+        "; Written by BocaServ. Change extensions in BocaServ, not here: this file is rewritten.\n",
+    );
+    ini += &base;
+    ini += "\n\n[BocaServ]\nextension_dir = \"ext\"\n";
+    for e in &on {
+        ini += &format!("extension={e}\n");
+    }
+    // opcache is a zend_extension and in every build.
+    ini += "zend_extension=opcache\n";
+    fs::write(php_dir.join("php.ini"), ini)?;
+    fs::write(php_dir.join(LIST_FILE), serde_json::to_string_pretty(&on)?)?;
+    Ok(())
 }
 
 #[cfg(test)]

@@ -152,13 +152,18 @@ pub fn open_heidisql(t: &Target) -> Result<()> {
         .pop()
         .ok_or_else(|| anyhow!("HeidiSQL is not installed (run `boca install heidisql`)"))?;
     running_version(t.engine)?;
-    // The bundle's name has varied in case between releases (heidisql.app / HeidiSQL.app).
+    // macOS: an .app bundle whose name has varied in case (heidisql.app / HeidiSQL.app). Windows: heidisql.exe.
     let dir = paths::tool_dir("heidisql").join(hv);
+    let wanted = if cfg!(windows) { "exe" } else { "app" };
     let app = fs::read_dir(&dir)?
         .flatten()
         .map(|e| e.path())
-        .find(|p| p.extension().is_some_and(|x| x == "app"))
-        .ok_or_else(|| anyhow!("no .app found in {}", dir.display()))?;
+        .find(|p| {
+            p.extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case(wanted))
+                && p.to_string_lossy().to_lowercase().contains("heidisql")
+        })
+        .ok_or_else(|| anyhow!("HeidiSQL not found in {}", dir.display()))?;
     let cfg = sites::load()?;
     let (nettype, user) = if t.engine == Tool::Mysql {
         ("0", "root")
@@ -174,6 +179,10 @@ pub fn open_heidisql(t: &Target) -> Result<()> {
     ];
     if let Some(db) = &t.database {
         args.push(format!("--databases={db}"));
+    }
+    if cfg!(windows) {
+        Command::new(&app).args(&args).spawn()?;
+        return Ok(());
     }
     let status = Command::new("open")
         .arg("-n")

@@ -40,3 +40,59 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  # End-to-end on each OS: install real tools, serve a PHP site, run a database, query it.
+  smoke:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-latest, ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.platform }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: cargo build -p bocaserv-cli
+      - name: Install tools
+        run: |
+          echo "BOCASERV_HOME=$RUNNER_TEMP/boca home" >> "$GITHUB_ENV"
+          export BOCASERV_HOME="$RUNNER_TEMP/boca home"
+          B=target/debug/boca
+          $B info
+          for t in caddy "php 8.4" composer "node 22" postgres mailpit; do $B install $t; done
+          $B list
+      - name: Serve a Laravel-style site over HTTPS
+        run: |
+          B="$PWD/target/debug/boca"
+          $B config http-port 18080 && $B config https-port 18443
+          mkdir -p "$RUNNER_TEMP/sites/shop/public" && touch "$RUNNER_TEMP/sites/shop/artisan"
+          echo '<?php echo "shop on ", PHP_VERSION, " ", extension_loaded("pdo_pgsql") ? "pgsql" : "no-pgsql";' > "$RUNNER_TEMP/sites/shop/public/index.php"
+          $B park "$RUNNER_TEMP/sites"
+          $B start
+          sleep 3
+          out=$(curl -sk --max-time 20 --resolve shop.test:18443:127.0.0.1 https://shop.test:18443/)
+          echo "$out"
+          [[ "$out" == "shop on 8.4"*" pgsql" ]]
+          (cd "$RUNNER_TEMP/sites/shop" && $B shims >/dev/null && "$BOCASERV_HOME/bin/php" -r 'echo PHP_VERSION, PHP_EOL;')
+          $B stop
+      - name: Databases and mail
+        run: |
+          B="$PWD/target/debug/boca"
+          $B config postgres-port 15432 && $B config mailpit-smtp-port 11025 && $B config mailpit-http-port 18025
+          $B service start postgres
+          $B service start mailpit
+          $B services
+          $B db --engine postgres create shop
+          $B db --engine postgres -d shop -e "select 21*2 as answer"
+          [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18025/) == 200 ]]
+          $B service stop postgres
+          $B service stop mailpit
+      - name: Logs on failure
+        if: failure()
+        run: find "$BOCASERV_HOME/run" -name '*.log' -exec sh -c 'echo "== $1"; tail -40 "$1"' _ {} \; || true
