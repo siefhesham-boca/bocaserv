@@ -19,4 +19,7 @@ Each release's notes on GitHub are taken from its section here.
   `https://<name>.test` through Caddy with local HTTPS certificates. Laravel, plain PHP and static sites are detected;
   each PHP site runs on its project's PHP version (one php-fpm pool per version). `boca sites|start|stop|restart|unlink|unpark`,
   `boca config tld|http-port|https-port`. macOS and Linux.
+- `.test` domains without hosts-file edits: a built-in DNS responder (127.0.0.1:53535) runs with the sites, and
+  `boca setup` (one macOS password prompt) points `/etc/resolver/test` at it and trusts BocaServ's HTTPS certificate.
+  Leaves an existing resolver from another tool (e.g. Valet) untouched. `boca setup --dry-run` / `--undo`.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

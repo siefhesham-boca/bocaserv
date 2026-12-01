@@ -68,6 +68,8 @@ boca install caddy
 boca park ~/Code             # every project in ~/Code becomes https://<folder>.test
 cd ~/Code/my-app && boca link shop   # or serve one folder under a name of your choice
 boca start                   # web server + one PHP pool per PHP version in use
+boca setup                   # once, asks for your password: .test DNS + trust the HTTPS certificate
+                             # (see first: boca setup --dry-run; remove later: boca setup --undo)
 boca sites                   # URL, type (laravel / php / static) and PHP version of each site
 boca stop
 ```

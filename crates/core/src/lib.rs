@@ -2,8 +2,10 @@
 
 use serde::Serialize;
 
+pub mod dns;
 pub mod paths;
 pub mod php_ext;
+pub mod privileged;
 pub mod shims;
 pub mod sites;
 pub mod tools;

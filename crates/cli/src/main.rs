@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{php_ext, shims, sites, versions};
+use bocaserv_core::{dns, php_ext, privileged, shims, sites, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -55,6 +55,22 @@ enum Command {
     Stop,
     /// Restart the web server and PHP pools
     Restart,
+    /// One-time admin setup (asks for your password): .test DNS and trusting BocaServ's HTTPS certificate
+    Setup {
+        /// Remove what setup installed
+        #[arg(long)]
+        undo: bool,
+        /// Only print what would run as admin
+        #[arg(long)]
+        dry_run: bool,
+    },
+    #[command(hide = true)]
+    Privileged {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    #[command(name = "__dns", hide = true)]
+    Dns { tld: String, port: u16 },
     /// Change a setting: tld, http-port, https-port
     Config { key: String, value: String },
     /// PHP-specific commands
@@ -206,6 +222,38 @@ fn run(command: Command) -> Result<()> {
             sites::start()?;
             println!("Restarted");
         }
+        Command::Setup { undo, dry_run } => {
+            let cfg = sites::load()?;
+            let action = if undo { "undo" } else { "setup" };
+            if dry_run {
+                println!("Would run as admin:");
+                for line in privileged::describe(action, &cfg.tld, dns::PORT) {
+                    println!("  {line}");
+                }
+                return Ok(());
+            }
+            if !undo && !privileged::ca_cert().is_file() {
+                // Caddy creates its CA when it issues the first certificate.
+                sites::start()?;
+                for _ in 0..50 {
+                    if privileged::ca_cert().is_file() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+            privileged::run_as_root(&std::env::current_exe()?, action, &cfg.tld, dns::PORT)?;
+            println!(
+                "{}",
+                if undo {
+                    "Removed BocaServ's DNS and certificate trust"
+                } else {
+                    "Done: .test domains resolve and HTTPS is trusted"
+                }
+            );
+        }
+        Command::Privileged { args } => privileged::perform(&args)?,
+        Command::Dns { tld, port } => dns::serve(&tld, port)?,
         Command::Config { key, value } => {
             sites::set(&key, &value)?;
             println!("{key} = {value}");

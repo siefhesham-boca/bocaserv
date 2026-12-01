@@ -337,6 +337,20 @@ pub fn start() -> Result<Vec<Site>> {
         }
     }
 
+    // DNS responder for *.<tld>, a detached `boca __dns` process.
+    // shortcut: spawns the current executable, so the GUI must call the bundled `boca` CLI for this (phase 8).
+    let dns_pid = run.join("dns.pid");
+    if !pid_alive(&dns_pid) {
+        let child = Command::new(std::env::current_exe()?)
+            .args(["__dns", &cfg.tld, &crate::dns::PORT.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(fs::File::create(run.join("dns.log"))?)
+            .spawn()
+            .context("starting the DNS responder")?;
+        fs::write(&dns_pid, child.id().to_string())?;
+    }
+
     let file = paths::home().join("Caddyfile");
     fs::write(&file, caddyfile(&cfg, &sites))?;
     let caddy = caddy_binary()?;
@@ -392,6 +406,11 @@ pub fn stop() -> Result<()> {
         }
     }
     let _ = fs::remove_file(caddy_pidfile());
+    let dns_pid = run.join("dns.pid");
+    if let Ok(pid) = fs::read_to_string(&dns_pid) {
+        let _ = Command::new("kill").arg(pid.trim()).status();
+        let _ = fs::remove_file(&dns_pid);
+    }
     if let Ok(entries) = fs::read_dir(&run) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
