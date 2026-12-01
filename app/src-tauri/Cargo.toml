@@ -1,0 +1,19 @@
+[package]
+name = "bocaserv-app"
+description = "BocaServ desktop app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name distinct from the bin name (a Windows-only cargo issue, rust-lang/cargo#8519).
+name = "bocaserv_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bocaserv-core = { path = "../../crates/core" }
+tauri = { version = "2", features = [] }

@@ -4,7 +4,7 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 
 | # | Phase | Done when |
 |---|-------|-----------|
-| 0 | Scaffold: Cargo workspace (`core`, `cli`), Tauri v2 + React app, MIT license, README, CI build on macOS/Linux/Windows | `cargo test` and `npm run tauri build` pass in CI |
+| 0 | ✅ Scaffold: Cargo workspace (`core`, `cli`), Tauri v2 + React app, MIT license, README, CI build on macOS/Linux/Windows | `cargo test` and `npm run tauri build` pass in CI |
 | 1 | Core basics: OS/arch detect, data dirs, `sites.toml` / `.bocaserv.toml` read/write | unit tests |
 | 2 | Tool registry + downloader: list versions, download, checksum verify, extract. Caddy, Node, Composer, PHP | `boca install caddy` / `node 22` / `php 8.3` work, checksum mismatch rejected |
 | 3 | Shims + version resolution | `php -v` / `node -v` differ per project folder |

@@ -1,0 +1,15 @@
+[package]
+name = "bocaserv-cli"
+description = "The `boca` command-line interface for BocaServ"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "boca"
+path = "src/main.rs"
+
+[dependencies]
+bocaserv-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
