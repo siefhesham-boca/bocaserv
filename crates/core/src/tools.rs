@@ -21,10 +21,23 @@ pub enum Tool {
     Node,
     Caddy,
     Composer,
+    Mysql,
+    Postgres,
+    Redis,
+    Mailpit,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 4] = [Tool::Php, Tool::Node, Tool::Caddy, Tool::Composer];
+    pub const ALL: [Tool; 8] = [
+        Tool::Php,
+        Tool::Node,
+        Tool::Caddy,
+        Tool::Composer,
+        Tool::Mysql,
+        Tool::Postgres,
+        Tool::Redis,
+        Tool::Mailpit,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -32,6 +45,10 @@ impl Tool {
             Tool::Node => "node",
             Tool::Caddy => "caddy",
             Tool::Composer => "composer",
+            Tool::Mysql => "mysql",
+            Tool::Postgres => "postgres",
+            Tool::Redis => "redis",
+            Tool::Mailpit => "mailpit",
         }
     }
 }
@@ -48,7 +65,9 @@ impl FromStr for Tool {
         Tool::ALL
             .into_iter()
             .find(|t| t.name() == s)
-            .ok_or_else(|| anyhow!("unknown tool '{s}' (known: php, node, caddy, composer)"))
+            .ok_or_else(|| {
+                anyhow!("unknown tool '{s}' (known: php, node, caddy, composer, mysql, postgres, redis, mailpit)")
+            })
     }
 }
 
@@ -76,18 +95,34 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
                 .filter(|v| is_stable(v))
                 .collect()
         }
-        // Tags, not releases: the releases JSON is over 10 MB.
-        Tool::Caddy => get_json::<Vec<GhTag>>(
-            "https://api.github.com/repos/caddyserver/caddy/tags?per_page=100",
-        )?
-        .into_iter()
-        .map(|t| t.name.trim_start_matches('v').to_string())
-        .filter(|v| is_stable(v))
-        .collect(),
+        Tool::Caddy => gh_tags("caddyserver/caddy", "v", 1)?,
         Tool::Composer => get_json::<ComposerVersions>("https://getcomposer.org/versions")?
             .stable
             .into_iter()
             .map(|c| c.version)
+            .collect(),
+        Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
+        Tool::Postgres => gh_tags("theseus-rs/postgresql-binaries", "", 2)?,
+        // Server tags look like mysql-8.4.7; the repo also has many mysql-cluster-* tags.
+        Tool::Mysql => {
+            os_arch(tool)?;
+            gh_tags("mysql/mysql-server", "mysql-", 8)?
+                .into_iter()
+                // x.y.z only: four-part hotfix tags (26.10.0.1) have no macOS build.
+                .filter(|v| v.split('.').count() == 3 && version_key(v) >= vec![8, 0, 30])
+                .collect()
+        }
+        // The official hash list doubles as the release list.
+        Tool::Redis => get_text(REDIS_HASHES)?
+            .lines()
+            .filter_map(|l| {
+                l.split_whitespace()
+                    .nth(1)?
+                    .strip_prefix("redis-")?
+                    .strip_suffix(".tar.gz")
+                    .map(str::to_string)
+            })
+            .filter(|v| is_stable(v))
             .collect(),
     };
     sort_versions(&mut v);
@@ -136,6 +171,7 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
             match a.unpack {
                 Unpack::TarGz { strip } => extract_tar_gz(&file, &staging, strip)?,
                 Unpack::File(name) => fs::rename(&file, staging.join(name))?,
+                Unpack::Source => build_redis(&file, &staging)?,
             }
             let _ = fs::remove_file(&file);
         }
@@ -202,8 +238,124 @@ enum Checksum {
 }
 
 enum Unpack {
-    TarGz { strip: usize },
+    TarGz {
+        strip: usize,
+    },
     File(&'static str),
+    /// Redis source: compiled on this machine (no official binaries exist).
+    Source,
+}
+
+pub const MYSQL_PAGE: &str = "https://dev.mysql.com/downloads/mysql/";
+
+/// Install MySQL from a "mysql-<version>-macos<NN>-<arch>.tar.gz" the user downloaded from dev.mysql.com.
+/// Returns the version installed.
+pub fn install_from_file(tool: Tool, file: &Path) -> Result<String> {
+    if tool != Tool::Mysql {
+        bail!("installing from a file is only needed for MySQL");
+    }
+    let (_, arch) = os_arch(tool)?;
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let version = name
+        .strip_prefix("mysql-")
+        .and_then(|r| r.strip_suffix(&format!("-{arch}.tar.gz")))
+        .and_then(|r| r.split_once("-macos"))
+        .map(|(v, _)| v.to_string())
+        .filter(|v| is_stable(v))
+        .ok_or_else(|| {
+            anyhow!("expected a file named like mysql-8.4.7-macos15-{arch}.tar.gz, got '{name}'")
+        })?;
+    let dest = paths::tool_dir(tool.name()).join(&version);
+    if dest.exists() {
+        return Ok(version);
+    }
+    let staging = paths::tmp().join(format!("{tool}-{version}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging)?;
+    let result = extract_tar_gz(file, &staging, 1).and_then(|_| {
+        if !staging.join("bin/mysqld").is_file() {
+            bail!("{name} does not contain bin/mysqld");
+        }
+        fs::create_dir_all(dest.parent().unwrap())?;
+        fs::rename(&staging, &dest)?;
+        Ok(())
+    });
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result.map(|_| version)
+}
+
+const REDIS_HASHES: &str = "https://raw.githubusercontent.com/redis/redis-hashes/master/README";
+
+/// Stable versions from a GitHub repo's tags named `<prefix><version>`, reading up to `pages` pages of 100.
+fn gh_tags(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for page in 1..=pages {
+        let tags: Vec<GhTag> = get_json(&format!(
+            "https://api.github.com/repos/{repo}/tags?per_page=100&page={page}"
+        ))?;
+        let done = tags.len() < 100;
+        out.extend(
+            tags.into_iter()
+                .filter_map(|t| t.name.strip_prefix(prefix).map(str::to_string))
+                .filter(|v| is_stable(v)),
+        );
+        if done {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Extract the Redis source tarball, build it, keep only the binaries in `dest/bin`.
+fn build_redis(archive: &Path, dest: &Path) -> Result<()> {
+    // Redis's Makefiles break on paths with spaces (the macOS data folder has one), so build in the system temp folder.
+    let src = std::env::temp_dir().join(format!("bocaserv-redis-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&src);
+    extract_tar_gz(archive, &src, 1)?;
+    let jobs = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .to_string();
+    // Only the server and CLI: Redis 8's top-level build also compiles optional modules, which fail on macOS.
+    let out = std::process::Command::new("make")
+        .args([
+            "-C",
+            "src",
+            "-j",
+            &jobs,
+            "BUILD_TLS=no",
+            "MALLOC=libc",
+            "redis-server",
+            "redis-cli",
+        ])
+        .current_dir(&src)
+        .output()
+        .context("running make (needs Xcode command line tools / build-essential)")?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let _ = fs::remove_dir_all(&src);
+        bail!(
+            "building Redis failed:\n{}",
+            err.lines()
+                .rev()
+                .take(15)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+    }
+    fs::create_dir_all(dest.join("bin"))?;
+    for b in ["redis-server", "redis-cli"] {
+        fs::copy(src.join("src").join(b), dest.join("bin").join(b))?;
+    }
+    fs::remove_dir_all(&src)?;
+    Ok(())
 }
 
 struct Artifact {
@@ -237,7 +389,26 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             if mac { "mac" } else { "linux" },
             if arm { "arm64" } else { "amd64" },
         ),
-        Tool::Composer => ("", ""),
+        Tool::Composer | Tool::Redis => ("", ""),
+        Tool::Mailpit => (
+            if mac { "darwin" } else { "linux" },
+            if arm { "arm64" } else { "amd64" },
+        ),
+        Tool::Postgres => (
+            if mac {
+                "apple-darwin"
+            } else {
+                "unknown-linux-gnu"
+            },
+            if arm { "aarch64" } else { "x86_64" },
+        ),
+        Tool::Mysql => {
+            if !mac {
+                // shortcut: Linux MySQL ships as .tar.xz; added with the Linux phase.
+                bail!("installing MySQL on Linux is not supported yet");
+            }
+            ("macos", if arm { "arm64" } else { "x86_64" })
+        }
     })
 }
 
@@ -282,6 +453,50 @@ fn artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 unpack: Unpack::File("composer.phar"),
             }]
         }
+        // shortcut: Mailpit publishes no checksums; HTTPS from GitHub releases only.
+        Tool::Mailpit => vec![Artifact {
+            url: format!(
+                "https://github.com/axllent/mailpit/releases/download/v{version}/mailpit-{os}-{arch}.tar.gz"
+            ),
+            checksum: Checksum::None,
+            unpack: Unpack::TarGz { strip: 0 },
+        }],
+        Tool::Postgres => {
+            let url = format!(
+                "https://github.com/theseus-rs/postgresql-binaries/releases/download/{version}/postgresql-{version}-{arch}-{os}.tar.gz"
+            );
+            let sum = get_text(&format!("{url}.sha256"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha256(checksum_for(&sum, url.rsplit('/').next().unwrap())?),
+                url,
+                unpack: Unpack::TarGz { strip: 1 },
+            }]
+        }
+        Tool::Redis => {
+            let file = format!("redis-{version}.tar.gz");
+            let hashes = get_text(REDIS_HASHES)?;
+            let sha = hashes
+                .lines()
+                .find_map(|l| {
+                    let p: Vec<&str> = l.split_whitespace().collect();
+                    (p.len() >= 4 && p[1] == file && p[2] == "sha256").then(|| p[3].to_lowercase())
+                })
+                .ok_or_else(|| anyhow!("no published hash for {file}"))?;
+            vec![Artifact {
+                url: format!("https://download.redis.io/releases/{file}"),
+                checksum: Checksum::Sha256(sha),
+                unpack: Unpack::Source,
+            }]
+        }
+        // dev.mysql.com only serves browsers, so MySQL is installed from a file the user downloads there.
+        Tool::Mysql => bail!(
+            "MySQL's download site only serves web browsers. Download the macOS {} \"Compressed TAR Archive\" of MySQL {version} from {MYSQL_PAGE}, then run `boca install mysql --file <downloaded file>`",
+            if arch == "arm64" {
+                "ARM 64-bit"
+            } else {
+                "x86 64-bit"
+            }
+        ),
     })
 }
 
@@ -328,8 +543,12 @@ fn php_versions(names: &[String], (os, arch): (&str, &str)) -> Vec<String> {
     version_of("cli").filter(|v| fpm.contains(v)).collect()
 }
 
-/// Find `file`'s hash in a `<hex>  <file>` checksums list.
+/// Find `file`'s hash in a `<hex>  <file>` checksums list (or a file holding just the hash).
 fn checksum_for(sums: &str, file: &str) -> Result<String> {
+    let tokens: Vec<&str> = sums.split_whitespace().collect();
+    if tokens.len() == 1 {
+        return Ok(tokens[0].to_lowercase());
+    }
     sums.lines()
         .find_map(|l| {
             let mut parts = l.split_whitespace();
@@ -348,8 +567,19 @@ fn verify(url: &str, want: &str, got: &str) -> Result<()> {
 
 // ---- http + files ----
 
+/// GET with GitHub's API token when one is set (60 requests/hour without it).
+fn get(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    let req = ureq::get(url);
+    match std::env::var("GITHUB_TOKEN") {
+        Ok(t) if url.starts_with("https://api.github.com/") && !t.is_empty() => {
+            req.header("Authorization", format!("Bearer {t}"))
+        }
+        _ => req,
+    }
+}
+
 pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
-    ureq::get(url)
+    get(url)
         .call()
         .with_context(|| format!("GET {url}"))?
         .body_mut()
@@ -358,7 +588,7 @@ pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
 }
 
 fn get_text(url: &str) -> Result<String> {
-    ureq::get(url)
+    get(url)
         .call()
         .with_context(|| format!("GET {url}"))?
         .body_mut()
@@ -421,6 +651,20 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Resul
         let out: PathBuf = dest.join(parts.iter().collect::<PathBuf>());
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
+        }
+        // Hard links name their target from the archive root, so strip it the same way (PostgreSQL has these).
+        if entry.header().entry_type().is_hard_link() {
+            let target = entry
+                .link_name()?
+                .ok_or_else(|| anyhow!("hard link without target in archive"))?
+                .into_owned();
+            let tparts: Vec<Component> = target.components().skip(strip).collect();
+            if tparts.is_empty() || tparts.iter().any(|c| !matches!(c, Component::Normal(_))) {
+                bail!("unsafe link in archive: {}", target.display());
+            }
+            let from = dest.join(tparts.iter().collect::<PathBuf>());
+            fs::hard_link(&from, &out).or_else(|_| fs::copy(&from, &out).map(|_| ()))?;
+            continue;
         }
         entry
             .unpack(&out)

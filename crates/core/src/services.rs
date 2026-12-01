@@ -1,0 +1,308 @@
+//! Database and mail services: MySQL, PostgreSQL, Redis, Mailpit.
+//! Each runs from its installed version, with data in `<home>/data/<tool>-<major.minor>` and
+//! sockets, pids and logs in `<home>/run`. Bound to 127.0.0.1 only.
+
+use std::fs;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Serialize;
+
+use crate::sites::{self, pid_alive, run_dir};
+use crate::tools::Tool;
+use crate::{paths, versions};
+
+pub const SERVICES: [Tool; 4] = [Tool::Mysql, Tool::Postgres, Tool::Redis, Tool::Mailpit];
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Status {
+    pub tool: Tool,
+    /// The version that runs (global default or newest installed); None if not installed.
+    pub version: Option<String>,
+    pub running: bool,
+    pub port: u16,
+    /// Extra info: the Mailpit web UI URL.
+    pub url: Option<String>,
+}
+
+fn port(tool: Tool, cfg: &sites::Config) -> u16 {
+    match tool {
+        Tool::Mysql => cfg.mysql_port,
+        Tool::Postgres => cfg.postgres_port,
+        Tool::Redis => cfg.redis_port,
+        Tool::Mailpit => cfg.mailpit_smtp_port,
+        _ => 0,
+    }
+}
+
+fn pidfile(tool: Tool) -> PathBuf {
+    run_dir().join(format!("{tool}.pid"))
+}
+
+/// The version to run: global default, else newest installed.
+fn version(tool: Tool) -> Option<String> {
+    versions::resolve(tool, &paths::home())
+        .ok()
+        .map(|r| r.version)
+}
+
+fn data_dir(tool: Tool, version: &str) -> PathBuf {
+    let series = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    paths::home().join("data").join(format!("{tool}-{series}"))
+}
+
+fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
+    let dir = paths::tool_dir(tool.name()).join(version);
+    match tool {
+        Tool::Mailpit => dir.join(name),
+        _ => dir.join("bin").join(name),
+    }
+}
+
+pub fn status() -> Result<Vec<Status>> {
+    let cfg = sites::load()?;
+    Ok(SERVICES
+        .iter()
+        .map(|&tool| Status {
+            tool,
+            version: version(tool),
+            running: pid_alive(&pidfile(tool)),
+            port: port(tool, &cfg),
+            url: (tool == Tool::Mailpit)
+                .then(|| format!("http://127.0.0.1:{}", cfg.mailpit_http_port)),
+        })
+        .collect())
+}
+
+pub fn start(tool: Tool) -> Result<()> {
+    if !SERVICES.contains(&tool) {
+        bail!("{tool} is not a service");
+    }
+    if pid_alive(&pidfile(tool)) {
+        return Ok(());
+    }
+    let cfg = sites::load()?;
+    let v = version(tool)
+        .ok_or_else(|| anyhow!("{tool} is not installed (run `boca install {tool}`)"))?;
+    let port = port(tool, &cfg);
+    if TcpListener::bind(("127.0.0.1", port)).is_err() {
+        bail!(
+            "port {port} is in use by another program; stop it or `boca config {tool}-port <port>`"
+        );
+    }
+    let run = run_dir();
+    fs::create_dir_all(&run)?;
+    let data = data_dir(tool, &v);
+    let log = run.join(format!("{tool}.log"));
+    let pid = pidfile(tool);
+    match tool {
+        Tool::Mysql => {
+            let base = paths::tool_dir("mysql").join(&v);
+            if !data.exists() {
+                fs::create_dir_all(data.parent().unwrap())?;
+                // No root password: local development only, bound to 127.0.0.1.
+                check(
+                    Command::new(bin(tool, &v, "mysqld"))
+                        .arg("--initialize-insecure")
+                        .arg(format!("--basedir={}", base.display()))
+                        .arg(format!("--datadir={}", data.display())),
+                    "initializing MySQL",
+                )?;
+            }
+            check(
+                Command::new(bin(tool, &v, "mysqld"))
+                    .arg("--daemonize")
+                    .arg(format!("--basedir={}", base.display()))
+                    .arg(format!("--datadir={}", data.display()))
+                    .arg(format!("--port={port}"))
+                    .arg("--bind-address=127.0.0.1")
+                    .arg("--mysqlx=OFF")
+                    .arg(format!("--socket={}", run.join("mysql.sock").display()))
+                    .arg(format!("--pid-file={}", pid.display()))
+                    .arg(format!("--log-error={}", log.display())),
+                "starting MySQL",
+            )?;
+        }
+        Tool::Postgres => {
+            if !data.exists() {
+                fs::create_dir_all(data.parent().unwrap())?;
+                check(
+                    Command::new(bin(tool, &v, "initdb"))
+                        .arg("-D")
+                        .arg(&data)
+                        .args(["-U", "postgres", "--auth=trust", "-E", "UTF8"]),
+                    "initializing PostgreSQL",
+                )?;
+            }
+            check(
+                Command::new(bin(tool, &v, "pg_ctl"))
+                    .arg("-D")
+                    .arg(&data)
+                    .arg("-l")
+                    .arg(&log)
+                    .arg("-o")
+                    .arg(format!(
+                        "-p {port} -c listen_addresses=127.0.0.1 -k '{}'",
+                        run.display()
+                    ))
+                    .args(["-w", "start"]),
+                "starting PostgreSQL",
+            )?;
+            // pg_ctl keeps its own pid in the data folder; mirror it for status checks.
+            let pg = fs::read_to_string(data.join("postmaster.pid"))?;
+            fs::write(&pid, pg.lines().next().unwrap_or_default())?;
+        }
+        Tool::Redis => {
+            fs::create_dir_all(&data)?;
+            check(
+                Command::new(bin(tool, &v, "redis-server"))
+                    .args([
+                        "--port",
+                        &port.to_string(),
+                        "--bind",
+                        "127.0.0.1",
+                        "--daemonize",
+                        "yes",
+                    ])
+                    .arg("--pidfile")
+                    .arg(&pid)
+                    .arg("--dir")
+                    .arg(&data)
+                    .arg("--logfile")
+                    .arg(&log),
+                "starting Redis",
+            )?;
+            wait_for(&pid)?;
+        }
+        Tool::Mailpit => {
+            fs::create_dir_all(&data)?;
+            let child = Command::new(bin(tool, &v, "mailpit"))
+                .arg("--smtp")
+                .arg(format!("127.0.0.1:{port}"))
+                .arg("--listen")
+                .arg(format!("127.0.0.1:{}", cfg.mailpit_http_port))
+                .arg("--database")
+                .arg(data.join("mailpit.db"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .context("starting Mailpit")?;
+            fs::write(&pid, child.id().to_string())?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+pub fn stop(tool: Tool) -> Result<()> {
+    let pid = pidfile(tool);
+    if !pid_alive(&pid) {
+        let _ = fs::remove_file(&pid);
+        return Ok(());
+    }
+    if tool == Tool::Postgres
+        && let Some(v) = version(tool)
+    {
+        check(
+            Command::new(bin(tool, &v, "pg_ctl"))
+                .arg("-D")
+                .arg(data_dir(tool, &v))
+                .args(["-m", "fast", "-w", "stop"]),
+            "stopping PostgreSQL",
+        )?;
+    } else {
+        let id = fs::read_to_string(&pid)?;
+        check(
+            Command::new("kill").arg(id.trim()),
+            &format!("stopping {tool}"),
+        )?;
+        // Wait for a clean shutdown (MySQL flushes its data first).
+        for _ in 0..100 {
+            if !pid_alive(&pid) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let _ = fs::remove_file(&pid);
+    Ok(())
+}
+
+pub fn stop_all() -> Result<()> {
+    for t in SERVICES {
+        stop(t)?;
+    }
+    Ok(())
+}
+
+fn check(cmd: &mut Command, what: &str) -> Result<()> {
+    let out = cmd
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| what.to_string())?;
+    if !out.status.success() {
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let tail: Vec<&str> = text.lines().rev().take(8).collect();
+        bail!(
+            "{what} failed:\n{}",
+            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+        );
+    }
+    Ok(())
+}
+
+fn wait_for(pidfile: &Path) -> Result<()> {
+    for _ in 0..50 {
+        if pid_alive(pidfile) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    bail!(
+        "did not start; see {}",
+        pidfile.with_extension("log").display()
+    )
+}
+
+/// `.env` values that point a Laravel app at a running BocaServ database / mail catcher.
+pub fn env_pairs(db: Option<Tool>, mail: bool) -> Result<Vec<(&'static str, String)>> {
+    let cfg = sites::load()?;
+    let mut out = Vec::new();
+    match db {
+        Some(Tool::Mysql) => out.extend([
+            ("DB_CONNECTION", "mysql".to_string()),
+            ("DB_HOST", "127.0.0.1".into()),
+            ("DB_PORT", cfg.mysql_port.to_string()),
+            ("DB_USERNAME", "root".into()),
+            ("DB_PASSWORD", String::new()),
+        ]),
+        Some(Tool::Postgres) => out.extend([
+            ("DB_CONNECTION", "pgsql".to_string()),
+            ("DB_HOST", "127.0.0.1".into()),
+            ("DB_PORT", cfg.postgres_port.to_string()),
+            ("DB_USERNAME", "postgres".into()),
+            ("DB_PASSWORD", String::new()),
+        ]),
+        Some(Tool::Redis) => out.extend([
+            ("REDIS_HOST", "127.0.0.1".to_string()),
+            ("REDIS_PORT", cfg.redis_port.to_string()),
+        ]),
+        Some(t) => bail!("{t} is not a database"),
+        None => {}
+    }
+    if mail {
+        out.extend([
+            ("MAIL_MAILER", "smtp".to_string()),
+            ("MAIL_HOST", "127.0.0.1".into()),
+            ("MAIL_PORT", cfg.mailpit_smtp_port.to_string()),
+        ]);
+    }
+    Ok(out)
+}

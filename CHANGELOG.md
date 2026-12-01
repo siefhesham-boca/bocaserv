@@ -31,5 +31,13 @@ Each release's notes on GitHub are taken from its section here.
   extensions and rebuild), **Sites** (start/stop, add a project or park a folder with a folder picker, per-site PHP version,
   open in browser, `.env` sync with a preview), **Settings** (domain ending, ports, parked folders, data folder).
   The app binary also acts as shim, DNS responder and admin helper, so it works without the CLI installed.
+- Databases and mail: MySQL, PostgreSQL, Redis and Mailpit as installable, versioned services that run on 127.0.0.1
+  (`boca services`, `boca service start|stop|restart <name>`, ports via `boca config`). PostgreSQL from theseus-rs builds
+  (checksum-verified), Redis built from the official source (verified against redis-hashes), Mailpit from its GitHub
+  releases, MySQL from the macOS archive you download at dev.mysql.com (`boca install mysql --file <archive>`).
+- `boca env --db mysql|postgres|redis --mail` points a project's `DB_*`, `REDIS_*` and `MAIL_*` at those services.
+- Redesigned desktop app: native macOS title bar and sidebar, light and dark mode following the system, an Overview
+  "rack" with a status light and switch for the web server and every service, grouped lists in the style of
+  System Settings, and a `.env` panel per site to connect a database and Mailpit.
 - BocaServ logo and icon set (macOS, Windows, Linux), used in the app, the installers and the README.
 - CI on macOS, Linux and Windows; tag-triggered release builds (`.dmg`, `.deb`/`.AppImage`, `.msi`).

@@ -85,6 +85,20 @@ Each site runs on the PHP version its project asks for (see above), so the brows
 Preview or re-run it any time with `boca env --dry-run` / `boca env`.
 If ports 80/443 are taken by another server: `boca config http-port 8080` and `boca config https-port 8443`.
 
+### Databases and mail
+
+```bash
+boca install postgres        # also: redis (built on your Mac, ~1 minute), mailpit
+boca install mysql --file ~/Downloads/mysql-8.4.8-macos15-arm64.tar.gz
+                             # MySQL: download the macOS "Compressed TAR Archive" at https://dev.mysql.com/downloads/mysql/ first
+boca service start postgres  # MySQL: user root, PostgreSQL: user postgres, both without a password, on 127.0.0.1 only
+boca services                # version, port and state of each
+cd ~/Code/my-app && boca env --db postgres --mail   # point DB_* and MAIL_* in .env at them
+```
+
+Mailpit catches every email your apps send; its inbox is at http://127.0.0.1:8025.
+Ports: `boca config mysql-port|postgres-port|redis-port|mailpit-smtp-port|mailpit-http-port <port>`.
+
 Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,
 `~/.local/share/bocaserv` on Linux, `%LOCALAPPDATA%\BocaServ` on Windows) and never touches system PHP or Node.
 

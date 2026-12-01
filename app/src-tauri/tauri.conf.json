@@ -12,8 +12,16 @@
     "windows": [
       {
         "title": "BocaServ",
-        "width": 1000,
-        "height": 680
+        "width": 1080,
+        "height": 720,
+        "minWidth": 860,
+        "minHeight": 560,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 24
+        }
       }
     ],
     "security": {

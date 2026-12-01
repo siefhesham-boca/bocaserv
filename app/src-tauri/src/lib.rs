@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{doctor, env, php_ext, sites, versions};
+use bocaserv_core::{doctor, env, php_ext, services, sites, versions};
 
 type Res<T> = Result<T, String>;
 
@@ -56,6 +56,11 @@ async fn tools_available(tool: Tool) -> Res<Vec<String>> {
 #[tauri::command]
 async fn tool_install(tool: Tool, spec: String) -> Res<String> {
     blocking(move || tools::install(tool, &spec)).await
+}
+
+#[tauri::command]
+async fn tool_install_file(tool: Tool, path: PathBuf) -> Res<String> {
+    blocking(move || tools::install_from_file(tool, &path)).await
 }
 
 #[tauri::command]
@@ -111,7 +116,7 @@ async fn site_link(path: PathBuf, name: Option<String>) -> Res<Vec<env::Change>>
         let name = sites::link(&path, name.as_deref())?;
         let site = sites::list()?.into_iter().find(|s| s.name == name);
         match site {
-            Some(s) => env::sync(&path, &s.url, false),
+            Some(s) => env::sync(&path, &s.url, &[], false),
             None => Ok(vec![]),
         }
     })
@@ -124,8 +129,29 @@ async fn site_unlink(name: String) -> Res<()> {
 }
 
 #[tauri::command]
-async fn site_env(path: PathBuf, url: String, dry_run: bool) -> Res<Vec<env::Change>> {
-    blocking(move || env::sync(&path, &url, dry_run)).await
+async fn site_env(
+    path: PathBuf,
+    url: String,
+    db: Option<Tool>,
+    mail: bool,
+    dry_run: bool,
+) -> Res<Vec<env::Change>> {
+    blocking(move || env::sync(&path, &url, &services::env_pairs(db, mail)?, dry_run)).await
+}
+
+#[tauri::command]
+async fn services_status() -> Res<Vec<services::Status>> {
+    blocking(services::status).await
+}
+
+#[tauri::command]
+async fn service_start(tool: Tool) -> Res<()> {
+    blocking(move || services::start(tool)).await
+}
+
+#[tauri::command]
+async fn service_stop(tool: Tool) -> Res<()> {
+    blocking(move || services::stop(tool)).await
 }
 
 #[tauri::command]
@@ -177,6 +203,7 @@ pub fn run() {
             tools_installed,
             tools_available,
             tool_install,
+            tool_install_file,
             tool_uninstall,
             tool_default,
             php_ext_installed,
@@ -189,6 +216,9 @@ pub fn run() {
             site_link,
             site_unlink,
             site_env,
+            services_status,
+            service_start,
+            service_stop,
             site_pin_php,
             park,
             unpark,

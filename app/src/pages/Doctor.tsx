@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { Notice, Page, useAction, useLoad } from "../ui";
+import { Page, Toast, useAction, useLoad } from "../ui";
 
 export default function Doctor() {
   const { data: checks, error, reload } = useLoad(api.doctorChecks);
@@ -10,7 +10,7 @@ export default function Doctor() {
   const missing = checks?.filter((c) => !c.ok && c.required).length ?? 0;
 
   const fixAll = () =>
-    action.run("Installing what is missing… (you may be asked for your password)", async () => {
+    action.run("Fixing… macOS may ask for your password once", async () => {
       setLog(await api.doctorFix());
       reload();
     });
@@ -24,38 +24,37 @@ export default function Doctor() {
             Check again
           </button>
           <button className="primary" onClick={fixAll} disabled={!fixable || !!action.busy}>
-            Fix all
+            Fix everything
           </button>
         </>
       }
     >
       <p className="lead">
         {checks == null
-          ? "Checking your system…"
+          ? "Checking this Mac…"
           : missing === 0
             ? "Everything BocaServ needs is in place."
-            : `${missing} required item${missing > 1 ? "s" : ""} missing. "Fix all" installs them and asks for your password once if needed.`}
+            : `${missing} thing${missing > 1 ? "s" : ""} to set up. “Fix everything” installs them and asks for your password once if needed.`}
       </p>
-      <Notice error={error ?? action.error} busy={action.busy} />
-      <ul className="checks">
-        {checks?.map((c) => (
-          <li key={c.name} className={c.ok ? "ok" : c.required ? "bad" : "warn"}>
-            <span className="mark" aria-label={c.ok ? "ok" : "missing"}>
-              {c.ok ? "✓" : c.required ? "✕" : "!"}
-            </span>
-            <div>
-              <strong>{c.name}</strong>
-              <div className="muted">{c.detail}</div>
-              {!c.ok && c.fix?.kind === "manual" && <div className="hint">{c.fix.arg}</div>}
+      <div className="group">
+        {checks?.map((c) => {
+          const kind = c.ok ? "ok" : c.required ? "bad" : "warn";
+          return (
+            <div className="item" key={c.name}>
+              <span className={`status ${kind}`} aria-label={c.ok ? "OK" : c.required ? "Missing" : "Optional"}>
+                {c.ok ? "✓" : c.required ? "✕" : "!"}
+              </span>
+              <div className="grow">
+                <div className="title">{c.name}</div>
+                <div className="sub">{c.detail}</div>
+                {!c.ok && c.fix?.kind === "manual" && <div className="sub">{c.fix.arg}</div>}
+              </div>
             </div>
-          </li>
-        ))}
-      </ul>
-      {log.length > 0 && (
-        <pre className="log" aria-label="Fix results">
-          {log.join("\n")}
-        </pre>
-      )}
+          );
+        })}
+      </div>
+      {log.length > 0 && <pre className="log">{log.join("\n")}</pre>}
+      <Toast busy={action.busy} error={error ?? action.error} onClose={action.clearError} />
     </Page>
   );
 }

@@ -37,9 +37,21 @@ pub fn wanted(url: &str) -> Vec<(&'static str, String, bool)> {
 
 /// Changes `content` needs, and the new content.
 pub fn plan(content: &str, url: &str) -> (Vec<Change>, String) {
+    plan_with(content, url, &[])
+}
+
+/// Like `plan`, plus `extra` keys (added when missing), e.g. the DB_* values of a BocaServ database.
+pub fn plan_with(
+    content: &str,
+    url: &str,
+    extra: &[(&'static str, String)],
+) -> (Vec<Change>, String) {
     let mut changes = Vec::new();
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-    for (key, value, add) in wanted(url) {
+    for (key, value, add) in wanted(url)
+        .into_iter()
+        .chain(extra.iter().map(|(k, v)| (*k, v.clone(), true)))
+    {
         let found = lines
             .iter()
             .position(|l| parse(l).is_some_and(|(k, _)| k == key));
@@ -74,11 +86,14 @@ pub fn plan(content: &str, url: &str) -> (Vec<Change>, String) {
                 }
             }
             None if add => {
-                // Right after APP_NAME/APP_ENV if present, else at the top.
-                let at = lines
-                    .iter()
-                    .rposition(|l| parse(l).is_some_and(|(k, _)| k.starts_with("APP_")))
-                    .map_or(0, |i| i + 1);
+                // After the last key of the same group (DB_…, MAIL_…), else after APP_…, else at the top.
+                let group = format!("{}_", key.split('_').next().unwrap_or(key));
+                let after = |p: &str| {
+                    lines
+                        .iter()
+                        .rposition(|l| parse(l).is_some_and(|(k, _)| k.starts_with(p)))
+                };
+                let at = after(&group).or_else(|| after("APP_")).map_or(0, |i| i + 1);
                 lines.insert(at, format!("{key}={value}"));
                 changes.push(Change {
                     key: key.into(),
@@ -120,12 +135,17 @@ fn unquote(raw: &str) -> String {
 }
 
 /// Apply to `<dir>/.env` (backup to `.env.bocaserv.bak` before the first write). Returns the changes.
-pub fn sync(dir: &Path, url: &str, dry_run: bool) -> Result<Vec<Change>> {
+pub fn sync(
+    dir: &Path,
+    url: &str,
+    extra: &[(&'static str, String)],
+    dry_run: bool,
+) -> Result<Vec<Change>> {
     let file = dir.join(".env");
     let Ok(content) = fs::read_to_string(&file) else {
         return Ok(vec![]);
     };
-    let (changes, new) = plan(&content, url);
+    let (changes, new) = plan_with(&content, url, extra);
     if !dry_run && !changes.is_empty() {
         let backup: PathBuf = dir.join(".env.bocaserv.bak");
         if !backup.exists() {
@@ -173,5 +193,25 @@ mod tests {
     fn host_strips_port() {
         let w = wanted("https://a.test:8443");
         assert_eq!(w[3].1, "a.test");
+    }
+}
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+
+    #[test]
+    fn sets_db_keys_next_to_their_group() {
+        let env = "APP_NAME=x\nAPP_URL=https://x.test\nDB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\nMAIL_MAILER=log\n";
+        let extra = [
+            ("DB_CONNECTION", "mysql".to_string()),
+            ("DB_PORT", "3306".to_string()),
+        ];
+        let (changes, out) = plan_with(env, "https://x.test", &extra);
+        assert_eq!(
+            out,
+            "APP_NAME=x\nAPP_URL=https://x.test\nDB_CONNECTION=mysql\nDB_PORT=3306\n# DB_HOST=127.0.0.1\nMAIL_MAILER=log\n"
+        );
+        assert_eq!(changes.len(), 2);
     }
 }

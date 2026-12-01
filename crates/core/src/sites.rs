@@ -18,6 +18,11 @@ pub struct Config {
     pub tld: String,
     pub http_port: u16,
     pub https_port: u16,
+    pub mysql_port: u16,
+    pub postgres_port: u16,
+    pub redis_port: u16,
+    pub mailpit_smtp_port: u16,
+    pub mailpit_http_port: u16,
     /// Every subfolder of a parked folder is a site.
     pub parked: Vec<PathBuf>,
     /// name -> folder
@@ -30,6 +35,11 @@ impl Default for Config {
             tld: "test".into(),
             http_port: 80,
             https_port: 443,
+            mysql_port: 3306,
+            postgres_port: 5432,
+            redis_port: 6379,
+            mailpit_smtp_port: 1025,
+            mailpit_http_port: 8025,
             parked: vec![],
             links: BTreeMap::new(),
         }
@@ -214,7 +224,24 @@ pub fn set(key: &str, value: &str) -> Result<()> {
         "tld" => cfg.tld = site_name(value),
         "http-port" => cfg.http_port = value.parse().context("http-port must be a number")?,
         "https-port" => cfg.https_port = value.parse().context("https-port must be a number")?,
-        _ => bail!("unknown setting '{key}' (tld, http-port, https-port)"),
+        "mysql-port" => cfg.mysql_port = value.parse().context("mysql-port must be a number")?,
+        "postgres-port" => {
+            cfg.postgres_port = value.parse().context("postgres-port must be a number")?
+        }
+        "redis-port" => cfg.redis_port = value.parse().context("redis-port must be a number")?,
+        "mailpit-smtp-port" => {
+            cfg.mailpit_smtp_port = value
+                .parse()
+                .context("mailpit-smtp-port must be a number")?
+        }
+        "mailpit-http-port" => {
+            cfg.mailpit_http_port = value
+                .parse()
+                .context("mailpit-http-port must be a number")?
+        }
+        _ => bail!(
+            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port)"
+        ),
     }
     save(&cfg)?;
     reload_if_running()
@@ -231,7 +258,7 @@ pub fn unlink(name: &str) -> Result<()> {
 
 // ---- serving ----
 
-fn run_dir() -> PathBuf {
+pub(crate) fn run_dir() -> PathBuf {
     paths::home().join("run")
 }
 
@@ -281,7 +308,7 @@ fn fpm_config(version: &str) -> String {
     )
 }
 
-fn pid_alive(pidfile: &Path) -> bool {
+pub(crate) fn pid_alive(pidfile: &Path) -> bool {
     let Ok(pid) = fs::read_to_string(pidfile) else {
         return false;
     };

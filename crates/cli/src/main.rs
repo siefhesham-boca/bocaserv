@@ -1,6 +1,6 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{dns, doctor, env, php_ext, privileged, shims, sites, versions};
+use bocaserv_core::{dns, doctor, env, php_ext, privileged, services, shims, sites, versions};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -24,6 +24,9 @@ enum Command {
         tool: Tool,
         #[arg(default_value = "latest")]
         version: String,
+        /// Install from a file you downloaded (MySQL: the macOS TAR archive from dev.mysql.com)
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
     },
     /// Remove an installed tool version (exact version, see `boca list`)
     Uninstall { tool: Tool, version: String },
@@ -55,7 +58,17 @@ enum Command {
         /// Only show what would change
         #[arg(long)]
         dry_run: bool,
+        /// Also point DB_* (mysql, postgres) or REDIS_* (redis) at a BocaServ service
+        #[arg(long)]
+        db: Option<Tool>,
+        /// Also point MAIL_* at Mailpit
+        #[arg(long)]
+        mail: bool,
     },
+    /// Show MySQL, PostgreSQL, Redis and Mailpit: version, port, running or not
+    Services,
+    /// Start, stop or restart a service: `boca service start mysql`
+    Service { action: String, tool: Tool },
     /// Stop serving a linked site
     Unlink { name: String },
     /// List sites with their URL, type and PHP version
@@ -156,7 +169,18 @@ fn run(command: Command) -> Result<()> {
                 bocaserv_core::paths::home().display()
             );
         }
-        Command::Install { tool, version } => {
+        Command::Install {
+            tool,
+            version,
+            file,
+        } => {
+            if let Some(file) = file {
+                println!(
+                    "{tool} {} installed",
+                    tools::install_from_file(tool, &file)?
+                );
+                return Ok(());
+            }
             println!("Installing {tool} {version}…");
             let v = tools::install(tool, &version)?;
             println!("{tool} {v} installed");
@@ -213,10 +237,30 @@ fn run(command: Command) -> Result<()> {
         Command::Link { name } => {
             let name = sites::link(&std::env::current_dir()?, name.as_deref())?;
             println!("Linked {name}");
-            sync_env(false)?;
+            sync_env(false, None, false)?;
             print_sites()?;
         }
-        Command::Env { dry_run } => sync_env(dry_run)?,
+        Command::Env { dry_run, db, mail } => sync_env(dry_run, db, mail)?,
+        Command::Services => {
+            for s in services::status()? {
+                let state = if s.running { "running" } else { "stopped" };
+                let v = s.version.unwrap_or_else(|| "not installed".into());
+                let extra = s.url.map(|u| format!("  web: {u}")).unwrap_or_default();
+                println!("{:<9} {:<15} port {:<6} {state}{extra}", s.tool, v, s.port);
+            }
+        }
+        Command::Service { action, tool } => {
+            match action.as_str() {
+                "start" => services::start(tool)?,
+                "stop" => services::stop(tool)?,
+                "restart" => {
+                    services::stop(tool)?;
+                    services::start(tool)?;
+                }
+                _ => anyhow::bail!("action must be start, stop or restart"),
+            }
+            println!("{tool}: {action} done");
+        }
         Command::Unlink { name } => {
             sites::unlink(&name)?;
             println!("Unlinked {name}");
@@ -340,7 +384,7 @@ fn print_sites() -> Result<()> {
 }
 
 /// Sync the current folder's .env with its site URL and print what changed.
-fn sync_env(dry_run: bool) -> Result<()> {
+fn sync_env(dry_run: bool, db: Option<Tool>, mail: bool) -> Result<()> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let site = sites::list()?
         .into_iter()
@@ -352,7 +396,7 @@ fn sync_env(dry_run: bool) -> Result<()> {
         println!("No .env in this folder; nothing to update.");
         return Ok(());
     }
-    let changes = env::sync(&cwd, &site.url, dry_run)?;
+    let changes = env::sync(&cwd, &site.url, &services::env_pairs(db, mail)?, dry_run)?;
     if changes.is_empty() {
         println!(".env already points at {}", site.url);
     }
