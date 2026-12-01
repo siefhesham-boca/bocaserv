@@ -8,6 +8,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ### Fixes
 - **Windows:** Settings said "macOS may ask for your password once", and the System check said BocaServ only supports macOS and Linux. Both now describe Windows correctly.
 - Texts that only described the Mac ("Show in Finder", the menu bar, the MySQL download hint) now fit every system.
+- **Windows:** the "Build tools" check showed Linux install advice; Windows needs no build tools, so it is no longer shown there.
 
 ### Updates
 - **Linux:** PostgreSQL now works on systems older than glibc 2.36 (Ubuntu 22.04, Debian 11, RHEL 9). There it is built from the official PostgreSQL source (checksum-verified), like Redis; it needs `build-essential`.

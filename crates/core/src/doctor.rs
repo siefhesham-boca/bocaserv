@@ -162,8 +162,8 @@ pub fn checks() -> Vec<Check> {
             fix: (!clt).then(|| Fix::Manual("run `xcode-select --install`".into())),
             required: false,
         });
-    } else {
-        // Redis and custom PHP builds compile on this machine.
+    } else if p.os == Os::Linux {
+        // Redis, custom PHP builds and (on older systems) PostgreSQL compile on this machine. Windows gets ready-made builds.
         let have = |c: &str| {
             Command::new("sh")
                 .args(["-c", &format!("command -v {c}")])
