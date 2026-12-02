@@ -183,7 +183,7 @@ pub fn start(site: &str, subdomain: Option<&str>) -> Result<String> {
         cmd.arg(format!("--subdomain={sub}"));
     }
     let (pid, log) = (file(site, "pid"), file(site, "log"));
-    sites::spawn_group(cmd, &dir(), &pid, &log)?;
+    sites::spawn_group(cmd, &dir(), &pid, &log, None)?;
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         let text = fs::read_to_string(&log).unwrap_or_default();

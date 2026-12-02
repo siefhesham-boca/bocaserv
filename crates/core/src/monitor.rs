@@ -211,7 +211,14 @@ pub(crate) fn which(name: &str) -> Option<PathBuf> {
     ];
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .chain(extra)
-        .map(|d| d.join(crate::proc::exe(name)))
+        // Windows: npm installs CLIs (codex, claude) as .cmd launchers next to no .exe.
+        .flat_map(|d| {
+            [
+                d.join(crate::proc::exe(name)),
+                d.join(format!("{name}.cmd")),
+            ]
+        })
+        .filter(|p| cfg!(windows) || p.extension().is_none_or(|x| x != "cmd"))
         .find(|p| p.is_file())
 }
 

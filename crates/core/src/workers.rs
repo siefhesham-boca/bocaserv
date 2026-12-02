@@ -170,7 +170,7 @@ fn start(site: &Site, w: Worker) -> Result<()> {
     let php = crate::shims::bin_dir().join(crate::proc::exe("php"));
     let mut cmd = Command::new(&php);
     cmd.arg("artisan").args(w.artisan());
-    sites::spawn_group(cmd, &site.path, &pid, &log_file(&site.name, w))
+    sites::spawn_group(cmd, &site.path, &pid, &log_file(&site.name, w), None)
         .with_context(|| format!("starting the {w} worker of {}", site.name))
 }
 

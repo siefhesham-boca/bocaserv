@@ -6,6 +6,9 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- MySQL or MariaDB whose root user already has a password (data from another tool) failed everywhere with "Access denied for user root": databases, snapshots, export, and clean shutdown (on Windows it was force-stopped instead). Their settings now ask for the password once (or `boca db password`, asked without echo); it is checked, kept in a MySQL option file only you can read, used by every BocaServ MySQL command, and written as DB_PASSWORD when you connect a project.
+- **Windows:** Autopilot runs could not start (they went through /bin/sh), and Claude Code or Codex installed with npm (a .cmd launcher) was not found. Runs now start the agent directly, with the issue sent on its standard input (no 32K command-line limit), and tell done from failed by the agent's own last event. MCP servers that go through such an npx run via cmd /c.
+- **Windows:** queue workers, Node apps, shared sites and Autopilot runs started from the app no longer each open a console window.
 - **Linux and Windows:** OpenSearch would not start when the machine had an older Java set in JAVA_HOME ("OpenSearch requires Java 21"); it now always uses the Java it ships with.
 - `boca config minio-port <port>` (and the MinIO port setting) was rejected as an unknown setting.
 - **Linux:** MariaDB's first start failed when BocaServ's folder had a space in its path (its setup script breaks on spaces); it now runs through a short link without spaces.

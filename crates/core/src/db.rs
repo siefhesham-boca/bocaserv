@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Result, anyhow, bail};
@@ -58,19 +58,16 @@ pub fn client(t: &Target) -> Result<Command> {
     let cfg = sites::load()?;
     let p = port(t.engine, &cfg).to_string();
     let mut cmd = match t.engine {
-        Tool::Mysql | Tool::Mariadb => {
-            let mut c = Command::new(bin(
-                t.engine,
-                &v,
-                if t.engine == Tool::Mariadb {
-                    "mariadb"
-                } else {
-                    "mysql"
-                },
-            ));
-            c.args(["-h", "127.0.0.1", "-P", &p, "-u", "root"]);
-            c
-        }
+        Tool::Mysql | Tool::Mariadb => my_command(
+            t.engine,
+            &v,
+            if t.engine == Tool::Mariadb {
+                "mariadb"
+            } else {
+                "mysql"
+            },
+            &p,
+        ),
         _ => {
             let mut c = Command::new(bin(t.engine, &v, "psql"));
             c.args(["-h", "127.0.0.1", "-p", &p, "-U", "postgres"]);
@@ -129,7 +126,7 @@ pub fn dump(engine: Tool, database: &str) -> Result<Command> {
     let p = port(engine, &sites::load()?).to_string();
     let mut cmd = match engine {
         Tool::Mysql | Tool::Mariadb => {
-            let mut c = Command::new(bin(
+            let mut c = my_command(
                 engine,
                 &v,
                 if engine == Tool::Mariadb {
@@ -137,18 +134,9 @@ pub fn dump(engine: Tool, database: &str) -> Result<Command> {
                 } else {
                     "mysqldump"
                 },
-            ));
-            c.args([
-                "-h",
-                "127.0.0.1",
-                "-P",
                 &p,
-                "-u",
-                "root",
-                "--single-transaction",
-                "--routines",
-                database,
-            ]);
+            );
+            c.args(["--single-transaction", "--routines", database]);
             c
         }
         _ => {
@@ -163,6 +151,91 @@ pub fn dump(engine: Tool, database: &str) -> Result<Command> {
 
 fn my(engine: Tool) -> bool {
     engine != Tool::Postgres
+}
+
+/// MySQL's option file with root's password, for a server whose root has one (data from another tool, say).
+fn option_file(engine: Tool) -> PathBuf {
+    paths::home().join(format!("{}-root.cnf", engine.name()))
+}
+
+/// A MySQL/MariaDB program (mysql, mysqldump, mysqladmin…) connected as root over TCP, with the saved password.
+pub(crate) fn my_command(engine: Tool, version: &str, program: &str, port: &str) -> Command {
+    let mut c = Command::new(bin(engine, version, program));
+    let f = option_file(engine);
+    if f.is_file() {
+        // Must come first; the password never shows up in the process list.
+        c.arg(format!("--defaults-extra-file={}", f.display()));
+    }
+    c.args(["-h", "127.0.0.1", "-P", port, "-u", "root"]);
+    c
+}
+
+/// The root password you saved for `engine`, if any.
+pub fn root_password(engine: Tool) -> Option<String> {
+    parse_password(&fs::read_to_string(option_file(engine)).ok()?)
+}
+
+fn option_text(password: &str) -> String {
+    let quoted = password.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("[client]\npassword=\"{quoted}\"\n")
+}
+
+fn parse_password(text: &str) -> Option<String> {
+    let v = text.lines().find_map(|l| l.strip_prefix("password="))?;
+    let v = v.strip_prefix('"')?.strip_suffix('"')?;
+    let (mut out, mut esc) = (String::new(), false);
+    for c in v.chars() {
+        if esc || c != '\\' {
+            out.push(c);
+            esc = false;
+        } else {
+            esc = true;
+        }
+    }
+    Some(out)
+}
+
+/// Save root's password for `engine` (empty: forget it), after checking the server accepts it.
+pub fn set_root_password(engine: Tool, password: &str) -> Result<()> {
+    if !my(engine) {
+        bail!("only MySQL and MariaDB need this");
+    }
+    let f = option_file(engine);
+    let old = fs::read(&f).ok();
+    if password.is_empty() {
+        let _ = fs::remove_file(&f);
+    } else {
+        write_private(&f, &option_text(password))?;
+    }
+    let check = execute(
+        &Target {
+            engine,
+            database: None,
+        },
+        "SELECT 1",
+    )
+    .and_then(|c| run(c, "checking the password"));
+    if let Err(e) = check {
+        match old {
+            Some(o) => fs::write(&f, o)?,
+            None => {
+                let _ = fs::remove_file(&f);
+            }
+        }
+        bail!("{engine} did not accept that password: {e:#}");
+    }
+    Ok(())
+}
+
+/// Write a file only you can read.
+fn write_private(path: &Path, text: &str) -> Result<()> {
+    let _ = fs::remove_file(path);
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    std::io::Write::write_all(&mut o.open(path)?, text.as_bytes())?;
+    Ok(())
 }
 
 /// Run `cmd`, failing with the tail of its error output.
@@ -386,6 +459,14 @@ mod tests {
         );
         assert!(target(&dir, Some(Tool::Redis), None).is_err());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn root_password_round_trips_through_the_option_file() {
+        for pw in ["s3cret", r#"a"b\c"#, r"ends\", "with = and # and 'quotes'"] {
+            assert_eq!(parse_password(&option_text(pw)).as_deref(), Some(pw));
+        }
+        assert_eq!(parse_password("[client]\n"), None);
     }
 
     #[test]

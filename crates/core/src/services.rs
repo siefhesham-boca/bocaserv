@@ -504,8 +504,8 @@ pub fn stop(tool: Tool) -> Result<()> {
             && version(tool).is_some_and(|v| {
                 // Clean shutdown through the server itself (works the same on Windows, where there are no signals).
                 let p = port(tool, &sites::load().unwrap_or_default()).to_string();
-                Command::new(bin(tool, &v, "mysqladmin"))
-                    .args(["-h", "127.0.0.1", "-P", &p, "-u", "root", "shutdown"])
+                crate::db::my_command(tool, &v, "mysqladmin", &p)
+                    .arg("shutdown")
                     .stdin(Stdio::null())
                     .output()
                     .is_ok_and(|o| o.status.success())
@@ -587,7 +587,10 @@ pub fn laravel_env(tool: Tool) -> Result<Vec<(&'static str, String)>> {
             ("DB_HOST", "127.0.0.1".into()),
             ("DB_PORT", cfg.mariadb_port.to_string()),
             ("DB_USERNAME", "root".into()),
-            ("DB_PASSWORD", String::new()),
+            (
+                "DB_PASSWORD",
+                crate::db::root_password(Tool::Mariadb).unwrap_or_default(),
+            ),
         ],
         Tool::Mongodb => vec![
             ("DB_CONNECTION", "mongodb".into()),
@@ -651,7 +654,10 @@ pub fn env_pairs(db: Option<Tool>, mail: bool) -> Result<Vec<(&'static str, Stri
             ("DB_HOST", "127.0.0.1".into()),
             ("DB_PORT", cfg.mysql_port.to_string()),
             ("DB_USERNAME", "root".into()),
-            ("DB_PASSWORD", String::new()),
+            (
+                "DB_PASSWORD",
+                crate::db::root_password(Tool::Mysql).unwrap_or_default(),
+            ),
         ]),
         Some(Tool::Postgres) => out.extend([
             ("DB_CONNECTION", "pgsql".to_string()),

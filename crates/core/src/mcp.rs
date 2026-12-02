@@ -349,14 +349,26 @@ fn spec(r: &Request) -> Result<(String, Spec, bool)> {
         save_keys(&saved)?;
     }
     let has_secret = !env.is_empty();
-    let npx = |pkg: &str, args: &[&str], env: BTreeMap<String, String>| Spec::Stdio {
-        command: exe("npx"),
-        args: ["-y", pkg]
-            .iter()
-            .chain(args)
-            .map(|s| s.to_string())
-            .collect(),
-        env,
+    let npx = |pkg: &str, args: &[&str], env: BTreeMap<String, String>| {
+        let npx = exe("npx");
+        let args = ["-y", pkg]
+            .into_iter()
+            .chain(args.iter().copied())
+            .map(str::to_string);
+        // Windows: AI tools start servers without a shell, and a .cmd launcher needs one.
+        if npx.to_lowercase().ends_with(".cmd") {
+            Spec::Stdio {
+                command: "cmd".into(),
+                args: ["/c".to_string(), npx].into_iter().chain(args).collect(),
+                env,
+            }
+        } else {
+            Spec::Stdio {
+                command: npx,
+                args: args.collect(),
+                env,
+            }
+        }
     };
     let cfg = sites::load()?;
     Ok(match entry.how {

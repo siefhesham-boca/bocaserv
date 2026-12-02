@@ -798,24 +798,38 @@ fn start_node(site: &Site, run: &Path) -> Result<()> {
         &site.path,
         &pid,
         &run.join(format!("node-{}.log", site.name)),
+        None,
     )
     .with_context(|| format!("starting {} ({})", site.name, npm.display()))
 }
 
 /// Start `cmd` in `dir` in the background with BocaServ's shims first on PATH, output to `log`, its pid in `pid`.
 /// It gets its own process group, so `stop_group` also stops what it started (node, vite, artisan children, …).
-pub(crate) fn spawn_group(mut cmd: Command, dir: &Path, pid: &Path, log: &Path) -> Result<()> {
+/// `input` (a file) becomes its standard input; without it, it reads nothing.
+pub(crate) fn spawn_group(
+    mut cmd: Command,
+    dir: &Path,
+    pid: &Path,
+    log: &Path,
+    input: Option<&Path>,
+) -> Result<()> {
     let path = std::env::join_paths([crate::shims::bin_dir()].into_iter().chain(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))?;
     let log = fs::File::create(log)?;
     cmd.current_dir(dir)
         .env("PATH", path)
-        .stdin(std::process::Stdio::null())
+        .stdin(match input {
+            Some(f) => fs::File::open(f)?.into(),
+            None => std::process::Stdio::null(),
+        })
         .stdout(log.try_clone()?)
         .stderr(log);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    // No console window for each background program when the app starts it (CREATE_NO_WINDOW).
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     let child = cmd.spawn()?;
     fs::write(pid, child.id().to_string())?;
     Ok(())

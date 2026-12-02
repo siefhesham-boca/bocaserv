@@ -318,6 +318,11 @@ async fn mcp_disconnect(name: String, target: String, site: Option<String>) -> R
 }
 
 #[tauri::command]
+async fn db_root_password(engine: Tool, password: String) -> Res<()> {
+    blocking(move || db::set_root_password(engine, &password)).await
+}
+
+#[tauri::command]
 async fn share_list() -> Res<(Vec<share::Share>, share::Status)> {
     blocking(|| Ok((share::list()?, share::status()))).await
 }
@@ -551,6 +556,7 @@ pub fn run() {
             mcp_list,
             mcp_connect,
             mcp_disconnect,
+            db_root_password,
             share_list,
             share_start,
             share_stop,

@@ -154,6 +154,7 @@ export const dbApi = {
   snapshot: (engine: Tool, name: string) => invoke<string>("db_snapshot", { engine, name }),
   snapshots: (engine: Tool, name: string) => invoke<string[]>("db_snapshots", { engine, name }),
   restore: (engine: Tool, name: string, id: string) => invoke<void>("db_restore", { engine, name, id }),
+  setRootPassword: (engine: Tool, password: string) => invoke<void>("db_root_password", { engine, password }),
 };
 
 export type Usage = { cpu: number; memory: number; processes: number };

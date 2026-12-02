@@ -275,8 +275,12 @@ pub fn tick() -> Result<()> {
     for r in all.iter_mut().filter(|r| r.status == "running") {
         let pid = run_path(&r.id, "pid");
         if !sites::pid_alive(&pid) {
-            let code = fs::read_to_string(run_path(&r.id, "exit")).unwrap_or_default();
-            r.status = if code.trim() == "0" { "done" } else { "failed" }.into();
+            let ok = match fs::read_to_string(run_path(&r.id, "exit")) {
+                Ok(code) => code.trim() == "0",
+                // Windows: no exit code file; the agent's last event says whether it finished.
+                Err(_) => activity(&r.id).is_ok_and(|a| a.reached == 6 && !a.failed),
+            };
+            r.status = if ok { "done" } else { "failed" }.into();
             r.finished = now();
             let _ = fs::remove_file(pid);
             save_run(r)?;
@@ -309,20 +313,27 @@ pub fn tick() -> Result<()> {
 
 fn start(t: &Task, r: &mut Run, s: &Settings) -> Result<()> {
     let (name, exe) = agent(s)?;
-    // A shell wrapper records the exit code, so a finished run can tell done from failed.
     let exit = run_path(&r.id, "exit");
-    let mut cmd = Command::new("/bin/sh");
-    cmd.arg("-c")
-        .arg("\"$@\"; echo $? > \"$BOCA_EXIT\"")
-        .arg("sh")
-        .arg(&exe)
-        .env("BOCA_EXIT", &exit);
-    let p = prompt(t, s);
+    // On macOS and Linux a shell wrapper records the exit code; Windows has no /bin/sh, so there `tick`
+    // reads the outcome from the agent's own last event instead.
+    let mut cmd = if cfg!(windows) {
+        Command::new(&exe)
+    } else {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c")
+            .arg("\"$@\"; echo $? > \"$BOCA_EXIT\"")
+            .arg("sh")
+            .arg(&exe)
+            .env("BOCA_EXIT", &exit);
+        c
+    };
+    // The prompt goes in on stdin: no command-line length limit (Windows: 32K) and no quoting through .cmd wrappers.
+    let input = run_path(&r.id, "prompt");
+    fs::write(&input, prompt(t, s))?;
     if name == "claude" {
         // Non-interactive with Claude's own safety checks: anything that would ask for permission is refused.
         cmd.args([
             "-p",
-            &p,
             "--permission-mode",
             "auto",
             "--permission-prompts",
@@ -343,7 +354,7 @@ fn start(t: &Task, r: &mut Run, s: &Settings) -> Result<()> {
             "approval_policy=\"never\"",
             "-c",
             "sandbox_workspace_write.network_access=true",
-            &p,
+            "-",
         ]);
     }
     let _ = fs::remove_file(&exit);
@@ -352,6 +363,7 @@ fn start(t: &Task, r: &mut Run, s: &Settings) -> Result<()> {
         Path::new(&r.folder),
         &run_path(&r.id, "pid"),
         &run_path(&r.id, "log"),
+        Some(&input),
     )
     .with_context(|| format!("starting {name} for {}", r.id))?;
     r.agent = name;
@@ -408,7 +420,7 @@ pub fn remove(id: &str) -> Result<()> {
     if r.status == "running" || r.status == "queued" {
         bail!("stop {id} first");
     }
-    for ext in ["json", "log", "exit", "pid"] {
+    for ext in ["json", "log", "exit", "pid", "prompt"] {
         let _ = fs::remove_file(run_path(id, ext));
     }
     Ok(())

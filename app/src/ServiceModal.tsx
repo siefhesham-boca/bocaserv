@@ -147,7 +147,11 @@ function Databases({ engine, action }: { engine: Tool; action: Action }) {
     <div className="stack">
       <span className="muted">Databases</span>
       {error ? (
-        <p className="muted">{error}</p>
+        error.includes("1045") && engine !== "postgres" ? (
+          <RootPassword engine={engine} action={action} onSaved={reload} />
+        ) : (
+          <p className="muted">{error}</p>
+        )
       ) : (
         <div className="list db-list">
           {dbs?.length === 0 && <span className="muted">No databases yet.</span>}
@@ -179,5 +183,25 @@ function Databases({ engine, action }: { engine: Tool; action: Action }) {
         </button>
       </div>
     </div>
+  );
+}
+
+/** MySQL/MariaDB data whose root already has a password (made by another tool): save it once. */
+function RootPassword({ engine, action, onSaved }: { engine: Tool; action: Action; onSaved: () => void }) {
+  const [pw, setPw] = useState("");
+  const save = () => action.run(`db-${engine}`, "Checking the password…", async () => (await dbApi.setRootPassword(engine, pw), setPw(""), onSaved()));
+  return (
+    <form className="stack" onSubmit={(e) => (e.preventDefault(), save())}>
+      <p className="muted">
+        {TOOL_NAMES[engine]}'s root user has a password, so BocaServ can't sign in. Enter it once: it is kept in a file only you can read, and used for
+        databases, snapshots and the .env of projects you connect.
+      </p>
+      <div className="row-fields">
+        <input className="grow" type="password" autoComplete="off" aria-label={`${TOOL_NAMES[engine]} root password`} value={pw} onChange={(e) => setPw(e.target.value)} />
+        <button className="btn primary" disabled={!pw || !!action.busy}>
+          Save password
+        </button>
+      </div>
+    </form>
   );
 }

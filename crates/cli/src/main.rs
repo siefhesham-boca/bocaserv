@@ -270,6 +270,8 @@ enum DbAction {
         #[arg(long)]
         yes: bool,
     },
+    /// Save MySQL's or MariaDB's root password, when root has one (data from another tool): asked without echo
+    Password,
     /// Open the database in HeidiSQL
     Heidisql,
 }
@@ -518,6 +520,22 @@ fn run(command: Command) -> Result<()> {
                     }
                     db::restore(t.engine, name, &id)?;
                     println!("{name} restored from snapshot {id}");
+                    return Ok(());
+                }
+                (Some(DbAction::Password), _) => {
+                    let pw = rpassword::prompt_password(format!(
+                        "{}'s root password (empty: forget the saved one): ",
+                        t.engine
+                    ))?;
+                    db::set_root_password(t.engine, &pw)?;
+                    println!(
+                        "{}",
+                        if pw.is_empty() {
+                            "Forgot the saved password"
+                        } else {
+                            "Saved; boca db, snapshots and Connect database now use it"
+                        }
+                    );
                     return Ok(());
                 }
                 (Some(DbAction::Heidisql), _) => {

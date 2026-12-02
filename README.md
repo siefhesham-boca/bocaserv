@@ -130,6 +130,7 @@ That needs a C/C++ compiler, `make` and `cmake` (macOS: Xcode command line tools
 ```bash
 cd ~/Code/my-app
 boca db                           # SQL shell on this project's database (DB_CONNECTION / DB_DATABASE in .env)
+boca db password                  # save MySQL's root password when root has one (data from another tool)
 boca db -e "select count(*) from users"
 boca db < seed.sql                # run a file
 boca db list                      # also: create <name>, drop <name> --yes, dump <name> > backup.sql
