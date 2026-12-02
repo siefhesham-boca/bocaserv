@@ -30,6 +30,17 @@ pub fn resolve(tool: Tool, dir: &Path) -> Result<Resolved> {
     if installed.is_empty() {
         bail!("no {tool} installed (run `boca install {tool}`)");
     }
+    // A version chosen in BocaServ for this folder (`boca isolate`, the PHP menu in Sites) wins: it is an explicit
+    // choice, and it lives in BocaServ's settings rather than in the project.
+    if let Some((spec, folder)) = isolated(tool, dir)? {
+        let version = pick(&spec, &installed).ok_or_else(|| {
+            anyhow!("{tool} '{spec}' was chosen for {} but is not installed (run `boca install {tool} {spec}`)", folder.display())
+        })?;
+        return Ok(Resolved {
+            version,
+            source: format!("chosen in BocaServ for {}", folder.display()),
+        });
+    }
     for d in dir.ancestors() {
         if let Some((spec, file)) = wanted_in(tool, d)? {
             let version = pick(&spec, &installed).ok_or_else(|| {
@@ -114,6 +125,61 @@ fn wanted_in(tool: Tool, dir: &Path) -> Result<Option<(String, PathBuf)>> {
         }
     }
     Ok(None)
+}
+
+/// `<home>/isolated.toml`: `[php] "/abs/project" = "8.3"`.
+fn isolated_file() -> PathBuf {
+    paths::home().join("isolated.toml")
+}
+
+fn read_isolated() -> Result<toml::Table> {
+    let file = isolated_file();
+    match fs::read_to_string(&file) {
+        Ok(s) => s
+            .parse()
+            .with_context(|| format!("parsing {}", file.display())),
+        Err(_) => Ok(toml::Table::new()),
+    }
+}
+
+/// The version chosen in BocaServ for `dir` or a folder above it, and that folder.
+fn isolated(tool: Tool, dir: &Path) -> Result<Option<(String, PathBuf)>> {
+    let table = read_isolated()?;
+    let Some(map) = table.get(tool.name()).and_then(|v| v.as_table()) else {
+        return Ok(None);
+    };
+    let dir = paths::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+    Ok(dir.ancestors().find_map(|d| {
+        map.get(&d.display().to_string())
+            .and_then(|v| v.as_str())
+            .map(|s| (s.to_string(), d.to_path_buf()))
+    }))
+}
+
+/// Choose `tool`'s version for the project in `dir` inside BocaServ (no file in the project), or with `None` go back
+/// to what the project asks for.
+pub fn isolate(tool: Tool, spec: Option<&str>, dir: &Path) -> Result<()> {
+    let dir = paths::canonical(dir).with_context(|| format!("no folder {}", dir.display()))?;
+    let mut table = read_isolated()?;
+    let map = table
+        .entry(tool.name())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| anyhow!("{} is malformed", isolated_file().display()))?;
+    match spec {
+        Some(spec) => {
+            if pick(spec, &tools::installed(tool)?).is_none() {
+                bail!("{tool} '{spec}' is not installed (run `boca install {tool} {spec}`)");
+            }
+            map.insert(dir.display().to_string(), toml::Value::String(spec.into()));
+        }
+        None => {
+            map.remove(&dir.display().to_string());
+        }
+    }
+    fs::create_dir_all(paths::home())?;
+    fs::write(isolated_file(), toml::to_string(&table)?)?;
+    Ok(())
 }
 
 fn read_toml_key(file: &Path, key: &str) -> Result<Option<String>> {

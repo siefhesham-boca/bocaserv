@@ -27,6 +27,8 @@ pub struct Config {
     pub parked: Vec<PathBuf>,
     /// name -> folder
     pub links: BTreeMap<String, PathBuf>,
+    /// name -> local URL that <name>.<tld> forwards to (Node apps and other servers): `boca proxy`.
+    pub proxies: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -42,6 +44,7 @@ impl Default for Config {
             mailpit_http_port: 8025,
             parked: vec![],
             links: BTreeMap::new(),
+            proxies: BTreeMap::new(),
         }
     }
 }
@@ -69,6 +72,8 @@ pub enum Driver {
     Laravel,
     Php,
     Static,
+    /// Forwards to a local server (`Site::proxy`).
+    Proxy,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +86,8 @@ pub struct Site {
     /// Exact PHP version for PHP drivers.
     pub php: Option<String>,
     pub url: String,
+    /// For proxies: the local URL requests go to.
+    pub proxy: Option<String>,
 }
 
 /// What kind of project `dir` is, and the folder to serve. None if it is not a web project.
@@ -154,10 +161,56 @@ pub fn list() -> Result<Vec<Site>> {
             root,
             php,
             url,
+            proxy: None,
+        });
+    }
+    for (name, target) in &cfg.proxies {
+        sites.push(Site {
+            name: name.clone(),
+            path: PathBuf::new(),
+            driver: Driver::Proxy,
+            root: PathBuf::new(),
+            php: None,
+            url: format!(
+                "https://{name}.{}{}",
+                cfg.tld,
+                port_suffix(cfg.https_port, 443)
+            ),
+            proxy: Some(target.clone()),
         });
     }
     Ok(sites)
 }
+
+/// Serve `https://<name>.<tld>` by forwarding to `target` (e.g. http://127.0.0.1:3000).
+pub fn proxy(name: &str, target: &str) -> Result<String> {
+    let name = site_name(name);
+    if name.is_empty() {
+        bail!("give the site a name");
+    }
+    let target = if target.contains("://") {
+        target.to_string()
+    } else {
+        format!("http://{target}")
+    };
+    // Only local servers: this is a dev proxy, not a way to put remote sites under .test.
+    let host = target
+        .split("://")
+        .nth(1)
+        .and_then(|r| r.split(['/', ':']).next())
+        .unwrap_or_default();
+    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        bail!("proxy targets must be on this machine (127.0.0.1 or localhost), got {target}");
+    }
+    let mut cfg = load()?;
+    if cfg.links.contains_key(&name) {
+        bail!("{name} is already a linked project; unlink it first");
+    }
+    cfg.proxies.insert(name.clone(), target);
+    save(&cfg)?;
+    Ok(name)
+}
+
 
 fn port_suffix(port: u16, default: u16) -> String {
     if port == default {
@@ -243,11 +296,12 @@ pub fn set(key: &str, value: &str) -> Result<()> {
     reload_if_running()
 }
 
+/// Stop serving a linked project or a proxy.
 pub fn unlink(name: &str) -> Result<()> {
     let mut cfg = load()?;
-    cfg.links
-        .remove(name)
-        .ok_or_else(|| anyhow!("no linked site '{name}'"))?;
+    if cfg.links.remove(name).is_none() && cfg.proxies.remove(name).is_none() {
+        bail!("no linked site or proxy named {name}");
+    }
     save(&cfg)?;
     reload_if_running()
 }
@@ -300,6 +354,13 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
         log = slashes(&run.join("caddy.log")),
     );
     for s in sites {
+        if let Some(target) = &s.proxy {
+            out += &format!(
+                "\n{}.{} {{\n\treverse_proxy {target}\n}}\n",
+                s.name, cfg.tld
+            );
+            continue;
+        }
         out += &format!(
             "\n{}.{} {{\n\troot * \"{}\"\n\tencode\n",
             s.name,
@@ -456,7 +517,7 @@ pub fn start() -> Result<Vec<Site>> {
     // Serving a PHP site without PHP would hand out its source code.
     if let Some(s) = sites
         .iter()
-        .find(|s| s.driver != Driver::Static && s.php.is_none())
+        .find(|s| matches!(s.driver, Driver::Laravel | Driver::Php) && s.php.is_none())
     {
         let why = versions::resolve(Tool::Php, &s.path)
             .err()
@@ -608,6 +669,7 @@ mod tests {
                 root: "/x/my app/public".into(),
                 php: Some("8.4.1".into()),
                 url: String::new(),
+                proxy: None,
             },
             Site {
                 name: "docs".into(),
@@ -616,6 +678,16 @@ mod tests {
                 root: "/x/docs".into(),
                 php: None,
                 url: String::new(),
+                proxy: None,
+            },
+            Site {
+                name: "api".into(),
+                path: PathBuf::new(),
+                driver: Driver::Proxy,
+                root: PathBuf::new(),
+                php: None,
+                url: String::new(),
+                proxy: Some("http://127.0.0.1:3000".into()),
             },
         ];
         let c = caddyfile(&cfg, &sites);
@@ -629,5 +701,6 @@ mod tests {
         assert!(c.contains(&addr), "PHP route in:\n{c}");
         let docs = &c[c.find("docs.test").unwrap()..];
         assert!(!docs.contains("php_fastcgi"));
+        assert!(c.contains("api.test {\n\treverse_proxy http://127.0.0.1:3000\n}"));
     }
 }

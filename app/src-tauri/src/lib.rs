@@ -129,6 +129,18 @@ async fn site_link(path: PathBuf, name: Option<String>) -> Res<Vec<env::Change>>
 }
 
 #[tauri::command]
+async fn site_proxy(name: String, target: String) -> Res<String> {
+    blocking(move || {
+        let name = sites::proxy(&name, &target)?;
+        if sites::is_running() {
+            sites::start()?;
+        }
+        Ok(name)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn site_unlink(name: String) -> Res<()> {
     blocking(move || sites::unlink(&name)).await
 }
@@ -173,7 +185,8 @@ async fn service_stop(tool: Tool) -> Res<()> {
 #[tauri::command]
 async fn site_pin_php(path: PathBuf, spec: String) -> Res<()> {
     blocking(move || {
-        versions::pin(Tool::Php, &spec, Some(&path))?;
+        // Chosen inside BocaServ, like `valet isolate`: no file is written into the project.
+        versions::isolate(Tool::Php, Some(&spec), &path)?;
         if sites::is_running() {
             sites::start()?;
         }
@@ -231,6 +244,7 @@ pub fn run() {
             sites_stop,
             site_link,
             site_unlink,
+            site_proxy,
             site_env,
             db_open_heidisql,
             services_status,

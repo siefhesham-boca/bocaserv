@@ -11,9 +11,11 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ### Updates
 - MySQL installs in one click like every other tool: BocaServ downloads it from MySQL's own download server (cdn.mysql.com) and checks the MD5 published next to it. Only versions still published there are offered.
+- Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
 - Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
+- Proxies: `boca proxy <name> 127.0.0.1:<port>` and "Add a proxy" in Sites open a server already running on this machine (a Node app, an API) at https://<name>.test with a trusted certificate.
 
 ## [0.2.0] - 2026-12-01
 

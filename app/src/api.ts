@@ -25,10 +25,12 @@ export type Check = { name: string; ok: boolean; detail: string; fix: Fix | null
 export type Site = {
   name: string;
   path: string;
-  driver: "laravel" | "php" | "static";
+  driver: "laravel" | "php" | "static" | "proxy";
   root: string;
   php: string | null;
   url: string;
+  /** For proxies: the local server it forwards to. */
+  proxy: string | null;
 };
 export type EnvChange = { key: string; old: string | null; new: string };
 export type Config = {
@@ -63,6 +65,7 @@ export const api = {
   sitesStop: () => invoke<void>("sites_stop"),
   siteLink: (path: string, name: string | null) => invoke<EnvChange[]>("site_link", { path, name }),
   siteUnlink: (name: string) => invoke<void>("site_unlink", { name }),
+  siteProxy: (name: string, target: string) => invoke<string>("site_proxy", { name, target }),
   siteEnv: (path: string, url: string, db: Tool | null, mail: boolean, dryRun: boolean) =>
     invoke<EnvChange[]>("site_env", { path, url, db, mail, dryRun }),
   sitePinPhp: (path: string, spec: string) => invoke<void>("site_pin_php", { path, spec }),

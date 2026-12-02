@@ -84,7 +84,16 @@ enum Command {
     Services,
     /// Start, stop or restart a service: `boca service start mysql`
     Service { action: String, tool: Tool },
-    /// Stop serving a linked site
+    /// Serve https://<name>.test by forwarding to a server on this machine: `boca proxy api 127.0.0.1:3000`
+    Proxy { name: String, target: String },
+    /// Choose a tool version for this project inside BocaServ (no file in the project); `--remove` goes back to what the project asks for
+    Isolate {
+        tool: Tool,
+        version: Option<String>,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Stop serving a linked site or proxy
     Unlink { name: String },
     /// List sites with their URL, type and PHP version
     Sites,
@@ -367,6 +376,30 @@ fn run(command: Command) -> Result<()> {
             }
             println!("{tool}: {action} done");
         }
+        Command::Proxy { name, target } => {
+            let name = sites::proxy(&name, &target)?;
+            if sites::is_running() {
+                sites::start()?;
+            }
+            println!("https://{name}.{} -> {target}", sites::load()?.tld);
+        }
+        Command::Isolate {
+            tool,
+            version,
+            remove,
+        } => {
+            let dir = std::env::current_dir()?;
+            match (version, remove) {
+                (Some(v), false) => versions::isolate(tool, Some(&v), &dir)?,
+                (None, true) => versions::isolate(tool, None, &dir)?,
+                _ => anyhow::bail!("give a version, or --remove"),
+            }
+            let r = versions::resolve(tool, &dir)?;
+            println!("{tool} {} here ({})", r.version, r.source);
+            if sites::is_running() {
+                sites::start()?;
+            }
+        }
         Command::Unlink { name } => {
             sites::unlink(&name)?;
             println!("Unlinked {name}");
@@ -477,7 +510,9 @@ fn print_sites() -> Result<()> {
             s.url,
             format!("{:?}", s.driver).to_lowercase(),
             php,
-            s.path.display()
+            s.proxy
+                .clone()
+                .unwrap_or_else(|| s.path.display().to_string())
         );
     }
     if !sites::is_running() {

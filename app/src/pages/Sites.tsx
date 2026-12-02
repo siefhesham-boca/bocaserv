@@ -15,6 +15,7 @@ export default function Sites({ tick }: { tick: number }) {
   const { data: php } = useLoad(async () => (await api.toolsInstalled()).php, [tick]);
   const action = useAction();
   const [envFor, setEnvFor] = useState<Site | null>(null);
+  const [addingProxy, setAddingProxy] = useState(false);
   const refresh = () => (reload(), reloadRunning());
 
   const pickFolder = async () => {
@@ -45,6 +46,9 @@ export default function Sites({ tick }: { tick: number }) {
       subtitle={running ? "Every site is live over HTTPS, on its own PHP version." : "The web server is off. Start it from the Dashboard to open your sites."}
       actions={
         <>
+          <button className="btn lg" onClick={() => setAddingProxy(true)} disabled={!!action.busy}>
+            Add a proxy
+          </button>
           <button className="btn lg" onClick={addFolder} disabled={!!action.busy}>
             Add a folder of projects
           </button>
@@ -69,11 +73,13 @@ export default function Sites({ tick }: { tick: number }) {
             <Tile text={s.name.slice(0, 2).toUpperCase()} color={colorOf(s.name)} small />
             <div className="grow">
               <div className="title">{s.url.replace("https://", "")}</div>
-              <div className="sub" title={s.path}>
-                {s.path}
+              <div className="sub" title={s.proxy ?? s.path}>
+                {s.proxy ? `Forwards to ${s.proxy}` : s.path}
               </div>
             </div>
-            {s.driver === "static" ? (
+            {s.driver === "proxy" ? (
+              <span className="pill">Proxy</span>
+            ) : s.driver === "static" ? (
               <span className="pill">Static</span>
             ) : (
               <>
@@ -100,7 +106,7 @@ export default function Sites({ tick }: { tick: number }) {
             </button>
             <Menu
               label={`More for ${s.name}`}
-              items={[
+              items={s.driver === "proxy" ? [{ label: "Remove proxy", danger: true, onSelect: () => remove(s) }] : [
                 { label: "Connect database and mail…", onSelect: () => setEnvFor(s) },
                 { label: "Show in folder", onSelect: () => revealItemInDir(s.path) },
                 "divider",
@@ -111,6 +117,7 @@ export default function Sites({ tick }: { tick: number }) {
         ))}
       </div>
       {envFor && <EnvModal site={envFor} onClose={() => setEnvFor(null)} action={action} />}
+      {addingProxy && <ProxyModal onClose={() => setAddingProxy(false)} action={action} onDone={refresh} />}
       <Toast action={action} />
     </Page>
   );
@@ -167,6 +174,42 @@ function EnvModal({ site, onClose, action }: { site: Site; onClose: () => void; 
           </pre>
         )}
       </div>
+    </Modal>
+  );
+}
+
+/** Forward https://<name>.test to a server already running on this machine (a Node app, an API, …). */
+function ProxyModal({ onClose, action, onDone }: { onClose: () => void; action: ReturnType<typeof useAction>; onDone: () => void }) {
+  const [name, setName] = useState("");
+  const [target, setTarget] = useState("127.0.0.1:3000");
+  const add = () => {
+    onClose();
+    action.run("proxy", `Adding ${name}.test…`, async () => (await api.siteProxy(name, target), onDone()));
+  };
+  return (
+    <Modal
+      title="Add a proxy"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!name.trim() || !target.trim()} onClick={add}>
+            Add {name.trim() || "site"}.test
+          </button>
+        </>
+      }
+    >
+      <p className="muted">Open a server that already runs on this machine at its own https://name.test address, with a trusted certificate.</p>
+      <label className="stack">
+        <span className="muted">Name</span>
+        <input autoFocus placeholder="my-app" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <label className="stack">
+        <span className="muted">Forwards to</span>
+        <input placeholder="127.0.0.1:3000" value={target} onChange={(e) => setTarget(e.target.value)} />
+      </label>
     </Modal>
   );
 }
