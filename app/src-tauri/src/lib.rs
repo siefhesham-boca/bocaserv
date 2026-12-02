@@ -299,6 +299,7 @@ pub fn run() {
         ])
         .setup(|app| {
             tray(app)?;
+            app_menu(app)?;
             // Every download reports its progress to the window as [file, bytes so far, total bytes].
             let handle = app.handle().clone();
             tools::on_progress(Box::new(move |file, done, total| {
@@ -410,5 +411,55 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    Ok(())
+}
+
+/// The menu bar: the usual app, Edit and Window menus, plus Help → "About BocaServ", which opens the About page
+/// (macOS's own About panel can't show the author or project details).
+fn app_menu(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, SubmenuBuilder};
+    use tauri::{Emitter, Manager};
+
+    let about_label = "About BocaServ";
+    let app_sub = SubmenuBuilder::new(app, "BocaServ")
+        .text("about", about_label)
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .close_window()
+        .build()?;
+    let help = SubmenuBuilder::new(app, "Help")
+        .text("about-help", about_label)
+        .build()?;
+    let menu = MenuBuilder::new(app)
+        .items(&[&app_sub, &edit, &window, &help])
+        .build()?;
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if matches!(event.id().as_ref(), "about" | "about-help") {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            let _ = app.emit("open-about", ());
+        }
+    });
     Ok(())
 }

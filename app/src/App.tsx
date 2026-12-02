@@ -8,8 +8,9 @@ import Sites from "./pages/Sites";
 import Marketplace from "./pages/Marketplace";
 import Versions from "./pages/Versions";
 import Settings from "./pages/Settings";
+import About from "./pages/About";
 
-export type PageKey = "dashboard" | "sites" | "marketplace" | "versions" | "settings";
+export type PageKey = "dashboard" | "sites" | "marketplace" | "versions" | "settings" | "about";
 const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "dashboard", label: "Dashboard", icon: <RackIcon /> },
   { key: "sites", label: "Sites", icon: <GlobeIcon /> },
@@ -24,6 +25,11 @@ function App() {
   const [tick, setTick] = useState(0);
   const [sites, setSites] = useState<number | null>(null);
 
+  // Help → About BocaServ in the menu bar.
+  useEffect(() => {
+    const off = listen("open-about", () => setPage("about"));
+    return () => void off.then((f) => f());
+  }, []);
   useEffect(() => {
     const off = listen<string | null>("state-changed", (e) => {
       setTick((t) => t + 1);
@@ -60,6 +66,9 @@ function App() {
         ))}
         <div className="foot">
           <span className="muted">Closing the window keeps BocaServ running in the menu bar (system tray on Windows and Linux).</span>
+          <button className="link" onClick={() => setPage("about")}>
+            About BocaServ
+          </button>
         </div>
       </nav>
       <main>
@@ -68,6 +77,7 @@ function App() {
         {page === "marketplace" && <Marketplace tick={tick} />}
         {page === "versions" && <Versions />}
         {page === "settings" && <Settings />}
+        {page === "about" && <About />}
       </main>
     </div>
   );

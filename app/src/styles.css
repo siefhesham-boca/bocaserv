@@ -191,3 +191,5 @@ input[type="checkbox"] { accent-color: var(--ember); width: 16px; height: 16px; 
 .section-title { font-size: 15px; font-weight: 600; margin: 6px 0 0; }
 .page > section.stack + section.stack { margin-top: 24px; }
 .env-block { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; user-select: text; max-height: 220px; overflow: auto; }
+.about { max-width: 640px; }
+.about p { line-height: 1.6; margin: 0; }
