@@ -5,6 +5,16 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+### Fixes
+- Starting the web server while another program (such as Laravel Valet's nginx) holds port 80 or 443 now says which program it is and how to fix it, instead of Caddy's raw error. Doctor names that program too (it used to say "used by BocaServ" whenever BocaServ's web server was running).
+- The Dashboard refreshes when you come back to the window and every 15 seconds, so tools installed from the terminal and services that stop on their own show up.
+
+### Updates
+- MySQL installs in one click like every other tool: BocaServ downloads it from MySQL's own download server (cdn.mysql.com) and checks the MD5 published next to it. Only versions still published there are offered.
+
+### New
+- Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
+
 ## [0.2.0] - 2026-12-01
 
 ### Fixes

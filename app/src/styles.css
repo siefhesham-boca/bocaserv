@@ -171,6 +171,11 @@ input[type="checkbox"] { accent-color: var(--ember); width: 16px; height: 16px; 
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 22px; z-index: 40; max-width: 560px; display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-radius: 12px; background: var(--ink); color: var(--bg); box-shadow: var(--shadow-pop); font-size: 13.5px; white-space: pre-wrap; }
 .toast.error { background: var(--bad); color: #fff; }
 .toast .btn { height: 26px; background: transparent; color: inherit; border-color: rgb(255 255 255 / 0.3); }
+.toast .stack { gap: 6px; min-width: 300px; }
+.toast .small { font-size: 12px; opacity: 0.75; }
+.progress { height: 6px; border-radius: 3px; background: rgb(127 127 127 / 0.3); overflow: hidden; }
+.progress > div { height: 100%; background: var(--ember); border-radius: 3px; transition: width 0.2s linear; }
+.progress > .indeterminate { opacity: 0.5; }
 .spinner { width: 15px; height: 15px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner, .pill.busy .dot { animation: none; } }

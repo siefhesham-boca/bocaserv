@@ -171,6 +171,24 @@ fn main() {
     if let Some(code) = bocaserv_core::multicall() {
         std::process::exit(code);
     }
+    // Downloads show one updating line on the terminal: "  file  45%  74.1/165.4 MB".
+    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        bocaserv_core::tools::on_progress(Box::new(|file, done, total| {
+            let mb = |n: u64| n as f64 / 1_048_576.0;
+            match total {
+                Some(t) if t > 0 => eprint!(
+                    "\r  {file}  {:>3}%  {:.1}/{:.1} MB ",
+                    done * 100 / t,
+                    mb(done),
+                    mb(t)
+                ),
+                _ => eprint!("\r  {file}  {:.1} MB ", mb(done)),
+            }
+            if total == Some(done) {
+                eprintln!();
+            }
+        }));
+    }
     if let Err(e) = run(Cli::parse().command) {
         eprintln!("error: {e:#}");
         std::process::exit(1);

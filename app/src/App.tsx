@@ -29,6 +29,14 @@ function App() {
     });
     return () => void off.then((f) => f());
   }, []);
+  // Also reload when the window comes back into view and every 15 s while it's visible: tools installed from the
+  // terminal and services that stop on their own then show up without a restart.
+  useEffect(() => {
+    const bump = () => document.visibilityState === "visible" && setTick((t) => t + 1);
+    const timer = setInterval(bump, 15000);
+    window.addEventListener("focus", bump);
+    return () => (clearInterval(timer), window.removeEventListener("focus", bump));
+  }, []);
   useEffect(() => {
     api.sitesList().then((s) => setSites(s.length), () => {});
   }, [page, tick]);

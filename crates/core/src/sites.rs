@@ -384,11 +384,74 @@ fn start_php(version: &str, run: &Path) -> Result<()> {
 }
 
 /// Start (or update) Caddy and the PHP servers the sites need.
+/// Who else listens on `port`: None when it is free or held by BocaServ's own Caddy, else the program's name.
+pub fn port_taken(port: u16) -> Option<String> {
+    // Only "in use" counts: binding 80/443 as a normal user can fail with "permission denied" on Linux,
+    // where Caddy gets the right through setcap.
+    let busy = ["0.0.0.0", "127.0.0.1"].iter().any(|a| {
+        matches!(std::net::TcpListener::bind((*a, port)),
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse)
+    });
+    if !busy {
+        return None;
+    }
+    let owner = port_owner(port);
+    if is_running() && owner.as_deref().is_some_and(|o| o.contains("caddy")) {
+        return None;
+    }
+    Some(owner.unwrap_or_else(|| "another program".into()))
+}
+
+/// The name of the program listening on `port`, when the OS tells us.
+fn port_owner(port: u16) -> Option<String> {
+    let out = if cfg!(windows) {
+        Command::new("powershell")
+            .args(["-NoProfile", "-Command", &format!(
+                "(Get-Process -Id (Get-NetTCPConnection -LocalPort {port} -State Listen | Select-Object -First 1).OwningProcess).ProcessName"
+            )])
+            .output()
+    } else {
+        Command::new("lsof")
+            .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-Fc"])
+            .output()
+    }
+    .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let name = if cfg!(windows) {
+        text.trim().to_string()
+    } else {
+        text.lines().find_map(|l| l.strip_prefix('c'))?.to_string()
+    };
+    (!name.is_empty()).then(|| name.to_lowercase())
+}
+
+/// The error for a web port another program holds, with what to do about it.
+fn port_error(port: u16, owner: &str) -> anyhow::Error {
+    let key = if port == load().map(|c| c.http_port).unwrap_or(80) {
+        "http-port"
+    } else {
+        "https-port"
+    };
+    let valet = if owner == "nginx" {
+        " If that is Laravel Valet, stop it with `valet stop`."
+    } else {
+        ""
+    };
+    anyhow::anyhow!(
+        "Port {port} is already used by {owner}, so BocaServ's web server can't start.{valet} Or give BocaServ other ports in Settings (`boca config {key} <port>`)."
+    )
+}
+
 pub fn start() -> Result<Vec<Site>> {
     let cfg = load()?;
     let sites = list()?;
     let run = run_dir();
     fs::create_dir_all(&run)?;
+    for port in [cfg.http_port, cfg.https_port] {
+        if let Some(owner) = port_taken(port) {
+            return Err(port_error(port, &owner));
+        }
+    }
 
     // Serving a PHP site without PHP would hand out its source code.
     if let Some(s) = sites

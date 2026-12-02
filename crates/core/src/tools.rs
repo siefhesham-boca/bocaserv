@@ -145,14 +145,32 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             heidisql_latest()?.into_iter().map(|(v, _)| v).collect()
         }
         Tool::Postgres => gh_tags("theseus-rs/postgresql-binaries", "", 2)?,
-        // Server tags look like mysql-8.4.7; the repo also has many mysql-cluster-* tags.
+        // Server tags look like mysql-8.4.7 (the repo also has mysql-cluster-* tags). MySQL's CDN keeps only the
+        // newest patch of each series, so offer just that one per series.
         Tool::Mysql => {
             os_arch(tool)?;
-            gh_tags("mysql/mysql-server", "mysql-", 8)?
-                .into_iter()
-                // x.y.z only: four-part hotfix tags (26.10.0.1) have no macOS build.
-                .filter(|v| v.split('.').count() == 3 && version_key(v) >= vec![8, 0, 30])
-                .collect()
+            let mut newest: std::collections::BTreeMap<String, String> = Default::default();
+            for v in gh_tags("mysql/mysql-server", "mysql-", 8)? {
+                if v.split('.').count() != 3 || version_key(&v) < vec![8, 0, 30] {
+                    continue;
+                }
+                let series = v.split('.').take(2).collect::<Vec<_>>().join(".");
+                let e = newest.entry(series).or_default();
+                if version_key(&v) > version_key(e) {
+                    *e = v;
+                }
+            }
+            // Retired innovation series (8.1, 9.3, …) are gone from the CDN: keep only what can be installed.
+            std::thread::scope(|s| {
+                let checks: Vec<_> = newest
+                    .into_values()
+                    .map(|v| s.spawn(move || mysql_published(&v).map(|_| v)))
+                    .collect();
+                checks
+                    .into_iter()
+                    .filter_map(|h| h.join().ok().flatten())
+                    .collect()
+            })
         }
         Tool::Redis if platform().os == Os::Windows => {
             os_arch(tool)?;
@@ -200,6 +218,9 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
     let dest = paths::tool_dir(tool.name()).join(&version);
     if dest.exists() {
         return Ok(version);
+    }
+    if tool == Tool::Mysql {
+        return install_mysql(&version);
     }
 
     let staging = paths::tmp().join(format!("{tool}-{version}-{}", std::process::id()));
@@ -358,7 +379,59 @@ fn unzip_mac(archive: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-pub const MYSQL_PAGE: &str = "https://dev.mysql.com/downloads/mysql/";
+/// The CDN folder for MySQL `version`'s series.
+fn mysql_cdn(version: &str) -> String {
+    let series = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    format!("https://cdn.mysql.com/Downloads/MySQL-{series}")
+}
+
+/// File names MySQL may use for `version` on this OS/CPU, most likely first.
+fn mysql_candidates(version: &str) -> Result<Vec<String>> {
+    let (os, arch) = os_arch(Tool::Mysql)?;
+    Ok(match os {
+        "macos" => ["macos26", "macos15", "macos14"]
+            .iter()
+            .map(|m| format!("mysql-{version}-{m}-{arch}.tar.gz"))
+            .collect(),
+        "linux" => ["glibc2.28", "glibc2.17"]
+            .iter()
+            .map(|g| format!("mysql-{version}-linux-{g}-{arch}.tar.xz"))
+            .collect(),
+        _ => vec![format!("mysql-{version}-winx64.zip")],
+    })
+}
+
+/// Download MySQL `version` from MySQL's CDN, check it against the `.md5` the CDN publishes next to it, then
+/// install that archive like one the user picked.
+/// (file, md5) of MySQL `version` for this OS/CPU on MySQL's CDN, if it is published there. The `.md5` file
+/// exists only for the file names MySQL actually published, so it also finds the right one.
+fn mysql_published(version: &str) -> Option<(String, String)> {
+    let base = mysql_cdn(version);
+    mysql_candidates(version).ok()?.into_iter().find_map(|f| {
+        let sum = get_text(&format!("{base}/{f}.md5")).ok()?;
+        let md5 = sum.split_whitespace().next()?.to_lowercase();
+        (md5.len() == 32).then_some((f, md5))
+    })
+}
+
+fn install_mysql(version: &str) -> Result<String> {
+    let base = mysql_cdn(version);
+    let (file, md5) = mysql_published(version).ok_or_else(|| {
+        anyhow!("MySQL {version} for this system is not on MySQL's download server")
+    })?;
+    let dir = paths::tmp().join(format!("mysql-download-{}", std::process::id()));
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(&file);
+    let result = (|| {
+        download(&format!("{base}/{file}"), &path)?;
+        let mut hasher = md5::Md5::new();
+        io::copy(&mut File::open(&path)?, &mut hasher)?;
+        verify(&file, &md5, &hex::encode(hasher.finalize()))?;
+        install_from_file(Tool::Mysql, &path)
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
 
 /// Install MySQL from a "mysql-<version>-macos<NN>-<arch>.tar.gz" the user downloaded from dev.mysql.com.
 /// Returns the version installed.
@@ -698,9 +771,7 @@ fn windows_artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 unpack: Unpack::Zip { strip: 0 },
             }]
         }
-        Tool::Mysql => bail!(
-            "MySQL's download site only serves web browsers. Download MySQL {version} from {MYSQL_PAGE} (Microsoft Windows, ZIP Archive), then run `boca install mysql --file <downloaded file>`"
-        ),
+        Tool::Mysql => unreachable!("MySQL is installed by install_mysql"),
         // Redis has no official Windows binaries; redis-windows builds the official source in GitHub Actions
         // and GitHub records each file's sha256.
         Tool::Redis => {
@@ -866,16 +937,7 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 unpack: Unpack::Source,
             }]
         }
-        // dev.mysql.com only serves browsers, so MySQL is installed from a file the user downloads there.
-        Tool::Mysql => bail!(
-            "MySQL's download site only serves web browsers. Download MySQL {version} from {MYSQL_PAGE} ({}), then run `boca install mysql --file <downloaded file>`",
-            match (os, arch) {
-                ("macos", "arm64") => "macOS, ARM 64-bit, Compressed TAR Archive",
-                ("macos", _) => "macOS, x86 64-bit, Compressed TAR Archive",
-                (_, "aarch64") => "Linux - Generic, glibc, ARM 64-bit, Compressed TAR Archive",
-                _ => "Linux - Generic, glibc, x86 64-bit, Compressed TAR Archive",
-            }
-        ),
+        Tool::Mysql => unreachable!("MySQL is installed by install_mysql"),
     })
 }
 
@@ -1031,15 +1093,27 @@ pub(crate) fn download(url: &str, dest: &Path) -> Result<(String, String)> {
     }
 }
 
+/// Download progress: (file name, bytes so far, total bytes if the server says). The app shows a bar, the CLI a percentage.
+pub type ProgressFn = dyn Fn(&str, u64, Option<u64>) + Send + Sync;
+static PROGRESS: std::sync::RwLock<Option<Box<ProgressFn>>> = std::sync::RwLock::new(None);
+
+/// Report every download's progress to `f` (set once by the app or the CLI).
+pub fn on_progress(f: Box<ProgressFn>) {
+    *PROGRESS.write().unwrap() = Some(f);
+}
+
 fn download_once(url: &str, dest: &Path) -> Result<(String, String)> {
-    let mut reader = ureq::get(url)
+    let body = ureq::get(url)
         .call()
         .with_context(|| format!("GET {url}"))?
-        .into_body()
-        .into_reader();
+        .into_body();
+    let total = body.content_length();
+    let mut reader = body.into_reader();
+    let name = url.rsplit('/').next().unwrap_or(url);
     let mut out = File::create(dest)?;
     let (mut s256, mut s512) = (Sha256::new(), Sha512::new());
     let mut buf = vec![0; 64 * 1024];
+    let (mut done, mut reported) = (0u64, 0u64);
     loop {
         let n = reader
             .read(&mut buf)
@@ -1050,6 +1124,14 @@ fn download_once(url: &str, dest: &Path) -> Result<(String, String)> {
         s256.update(&buf[..n]);
         s512.update(&buf[..n]);
         out.write_all(&buf[..n])?;
+        done += n as u64;
+        // Report about every 256 KB, not every chunk.
+        if done - reported >= 256 * 1024 || Some(done) == total {
+            reported = done;
+            if let Some(f) = PROGRESS.read().unwrap().as_ref() {
+                f(name, done, total);
+            }
+        }
     }
     out.flush()?;
     Ok((hex::encode(s256.finalize()), hex::encode(s512.finalize())))
@@ -1097,6 +1179,16 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_file_names() {
+        let names = mysql_candidates("8.4.13").unwrap();
+        assert!(names.iter().all(|n| n.starts_with("mysql-8.4.13-")));
+        assert_eq!(
+            mysql_cdn("8.4.13"),
+            "https://cdn.mysql.com/Downloads/MySQL-8.4"
+        );
+    }
 
     #[test]
     fn reads_glibc_version() {

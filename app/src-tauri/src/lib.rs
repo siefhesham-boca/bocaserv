@@ -247,6 +247,12 @@ pub fn run() {
         ])
         .setup(|app| {
             tray(app)?;
+            // Every download reports its progress to the window as [file, bytes so far, total bytes].
+            let handle = app.handle().clone();
+            tools::on_progress(Box::new(move |file, done, total| {
+                use tauri::Emitter;
+                let _ = handle.emit("download-progress", (file.to_string(), done, total));
+            }));
             // Keep php/composer/node/npm/npx working in terminals without any manual step.
             if let Ok(exe) = exe() {
                 let _ = bocaserv_core::shims::ensure_if_needed(&exe);

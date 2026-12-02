@@ -1,4 +1,5 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 
 /** Load data with an error state; `reload` re-runs it. `deps` re-run it too (e.g. a refresh counter). */
 export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []) {
@@ -47,15 +48,42 @@ export function Page({ title, subtitle, actions, children }: { title: string; su
   );
 }
 
-/** Bottom-centered status for the current action, or its error. */
+type Progress = { file: string; done: number; total: number | null };
+const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`;
+
+/** Bottom-centered status for the current action (with a download bar while it downloads), or its error. */
 export function Toast({ action }: { action: Action }) {
-  if (action.busy)
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const busy = action.busy != null;
+  useEffect(() => {
+    setProgress(null);
+    if (!busy) return;
+    const off = listen<[string, number, number | null]>("download-progress", ({ payload: [file, done, total] }) => setProgress({ file, done, total }));
+    return () => void off.then((f) => f());
+  }, [busy]);
+
+  if (action.busy) {
+    const pct = progress?.total ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
     return (
       <div className="toast" role="status">
         <span className="spinner" aria-hidden />
-        {action.busy.label}
+        <div className="stack grow">
+          <span>{action.busy.label}</span>
+          {progress && (
+            <>
+              <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}>
+                <div style={{ width: pct == null ? "100%" : `${pct}%` }} className={pct == null ? "indeterminate" : undefined} />
+              </div>
+              <span className="muted small">
+                {progress.file} · {mb(progress.done)}
+                {progress.total ? ` of ${mb(progress.total)} (${pct}%)` : ""}
+              </span>
+            </>
+          )}
+        </div>
       </div>
     );
+  }
   if (action.error)
     return (
       <div className="toast error" role="alert">

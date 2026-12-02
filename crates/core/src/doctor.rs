@@ -1,6 +1,6 @@
 //! Doctor: everything BocaServ needs, whether it is there, and how to fix it.
 
-use std::net::{TcpListener, ToSocketAddrs};
+use std::net::ToSocketAddrs;
 use std::process::Command;
 
 use serde::Serialize;
@@ -120,17 +120,15 @@ pub fn checks() -> Vec<Check> {
     });
 
     for (label, port) in [("HTTP port", cfg.http_port), ("HTTPS port", cfg.https_port)] {
-        let ours = sites::is_running();
-        let free = ours || TcpListener::bind(("0.0.0.0", port)).is_ok();
+        let other = sites::port_taken(port);
+        let free = other.is_none();
         out.push(Check {
             name: format!("{label} {port}"),
             ok: free,
-            detail: if ours {
-                "used by BocaServ".into()
-            } else if free {
-                "free".into()
-            } else {
-                "used by another program".into()
+            detail: match &other {
+                Some(owner) => format!("used by {owner}"),
+                None if sites::is_running() => "used by BocaServ".into(),
+                None => "free".into(),
             },
             fix: (!free).then(|| {
                 Fix::Manual(format!(
