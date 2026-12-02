@@ -3,6 +3,10 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, IDENTITY, ServiceStatus, startAll, stopAll, Tool, TOOL_NAMES } from "../api";
 import type { PageKey } from "../App";
 import { InstallModal } from "../InstallModal";
+import { ServiceModal } from "../ServiceModal";
+
+/** Always on the Dashboard; other services show up there once installed (all of them are in the Marketplace). */
+const CORE: Tool[] = ["mysql", "postgres", "redis", "mailpit"];
 import { Page, StatusPill, Tile, Toast, useAction, useLoad } from "../ui";
 
 const ABOUT: Partial<Record<Tool, string[]>> = {
@@ -30,6 +34,7 @@ export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey)
   const { data: checks, reload: reloadChecks } = useLoad(api.doctorChecks, [tick]);
   const action = useAction();
   const [installing, setInstalling] = useState<Tool | null>(null);
+  const [settings, setSettings] = useState<Tool | null>(null);
 
   const reload = () => (reloadServices(), reloadWeb(), reloadInstalled(), reloadChecks());
   const run = (key: string, label: string, fn: () => Promise<unknown>) => action.run(key, label, async () => (await fn(), reload()));
@@ -106,7 +111,7 @@ export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey)
 
         <VersionCard tool="node" versions={installed?.node ?? []} onInstall={() => setInstalling("node")} onManage={() => go("versions")} />
 
-        {services?.map((s) => (
+        {services?.filter((s) => s.version || CORE.includes(s.tool)).map((s) => (
           <ServiceCard
             key={s.tool}
             s={s}
@@ -116,11 +121,13 @@ export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey)
             onStart={() => run(s.tool, `Starting ${TOOL_NAMES[s.tool]}…`, () => api.serviceStart(s.tool))}
             onStop={() => run(s.tool, `Stopping ${TOOL_NAMES[s.tool]}…`, () => api.serviceStop(s.tool))}
             onHeidi={() => run(s.tool, "Opening HeidiSQL…", () => api.openHeidisql(s.tool))}
+            onSettings={() => setSettings(s.tool)}
             heidi={!!installed?.heidisql.length}
           />
         ))}
       </div>
 
+      {settings && <ServiceModal tool={settings} status={services?.find((x) => x.tool === settings)} action={action} onClose={() => setSettings(null)} onChanged={reload} />}
       {installing && (
         <InstallModal tool={installing} installed={installed?.[installing] ?? []} action={action} onClose={() => setInstalling(null)} onDone={reload} />
       )}
@@ -166,6 +173,7 @@ function ServiceCard(p: {
   heidi: boolean;
   onInstall: () => void;
   onStart: () => void;
+  onSettings: () => void;
   onStop: () => void;
   onHeidi: () => void;
 }) {
@@ -209,6 +217,11 @@ function ServiceCard(p: {
         {s.running && sql && p.heidi && (
           <button className="link" onClick={p.onHeidi}>
             Open in HeidiSQL
+          </button>
+        )}
+        {s.version && (
+          <button className="link" onClick={p.onSettings}>
+            Settings
           </button>
         )}
       </div>

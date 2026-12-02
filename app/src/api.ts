@@ -86,6 +86,9 @@ export const api = {
   servicesStatus: () => invoke<ServiceStatus[]>("services_status"),
   serviceStart: (tool: Tool) => invoke<void>("service_start", { tool }),
   serviceStop: (tool: Tool) => invoke<void>("service_stop", { tool }),
+  /** The Laravel .env lines for a service, as [key, value]. */
+  serviceEnv: (tool: Tool) => invoke<[string, string][]>("service_env", { tool }),
+  serviceEnvApply: (path: string, url: string, tool: Tool) => invoke<EnvChange[]>("service_env_apply", { path, url, tool }),
   openHeidisql: (engine: Tool) => invoke<void>("db_open_heidisql", { engine }),
   configGet: () => invoke<Config>("config_get"),
   configSet: (key: string, value: string) => invoke<void>("config_set", { key, value }),

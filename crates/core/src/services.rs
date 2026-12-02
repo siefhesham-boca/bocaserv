@@ -484,6 +484,63 @@ fn wait_for(pidfile: &Path) -> Result<()> {
 }
 
 /// `.env` values that point a Laravel app at a running BocaServ database / mail catcher.
+/// The Laravel `.env` lines that connect an app to `tool` as BocaServ runs it (shown in its settings window, and
+/// written into a project's .env on request).
+pub fn laravel_env(tool: Tool) -> Result<Vec<(&'static str, String)>> {
+    let cfg = sites::load()?;
+    let local = |port: u16| format!("http://127.0.0.1:{port}");
+    Ok(match tool {
+        Tool::Mysql | Tool::Postgres | Tool::Redis => env_pairs(Some(tool), false)?,
+        Tool::Mailpit => env_pairs(None, true)?,
+        Tool::Valkey => vec![
+            ("REDIS_CLIENT", "phpredis".into()),
+            ("REDIS_HOST", "127.0.0.1".into()),
+            ("REDIS_PORT", cfg.valkey_port.to_string()),
+        ],
+        Tool::Mongodb => vec![
+            ("DB_CONNECTION", "mongodb".into()),
+            (
+                "MONGODB_URI",
+                format!("mongodb://127.0.0.1:{}", cfg.mongodb_port),
+            ),
+        ],
+        Tool::Meilisearch => vec![
+            ("SCOUT_DRIVER", "meilisearch".into()),
+            ("MEILISEARCH_HOST", local(cfg.meilisearch_port)),
+            ("MEILISEARCH_KEY", String::new()),
+        ],
+        Tool::Typesense => vec![
+            ("SCOUT_DRIVER", "typesense".into()),
+            ("TYPESENSE_HOST", "127.0.0.1".into()),
+            ("TYPESENSE_PORT", cfg.typesense_port.to_string()),
+            ("TYPESENSE_PROTOCOL", "http".into()),
+            ("TYPESENSE_API_KEY", TYPESENSE_KEY.into()),
+        ],
+        Tool::Rustfs => vec![
+            ("FILESYSTEM_DISK", "s3".into()),
+            ("AWS_ACCESS_KEY_ID", RUSTFS_KEYS.0.into()),
+            ("AWS_SECRET_ACCESS_KEY", RUSTFS_KEYS.1.into()),
+            ("AWS_DEFAULT_REGION", "us-east-1".into()),
+            ("AWS_BUCKET", "laravel".into()),
+            ("AWS_ENDPOINT", local(cfg.rustfs_port)),
+            ("AWS_USE_PATH_STYLE_ENDPOINT", "true".into()),
+        ],
+        Tool::Elasticsearch => vec![("ELASTICSEARCH_HOST", local(cfg.elasticsearch_port))],
+        Tool::Opensearch => vec![("OPENSEARCH_HOST", local(cfg.opensearch_port))],
+        Tool::Memcached => vec![
+            ("CACHE_STORE", "memcached".into()),
+            ("MEMCACHED_HOST", "127.0.0.1".into()),
+            ("MEMCACHED_PORT", cfg.memcached_port.to_string()),
+        ],
+        // Laravel's beanstalkd queue reads only the host; the port is BocaServ's default 11300.
+        Tool::Beanstalkd => vec![
+            ("QUEUE_CONNECTION", "beanstalkd".into()),
+            ("BEANSTALKD_QUEUE_HOST", "127.0.0.1".into()),
+        ],
+        _ => bail!("{tool} is not a service"),
+    })
+}
+
 pub fn env_pairs(db: Option<Tool>, mail: bool) -> Result<Vec<(&'static str, String)>> {
     let cfg = sites::load()?;
     let mut out = Vec::new();

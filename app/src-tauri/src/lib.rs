@@ -175,6 +175,23 @@ async fn site_env(
 }
 
 #[tauri::command]
+async fn service_env(tool: Tool) -> Res<Vec<(String, String)>> {
+    blocking(move || {
+        Ok(services::laravel_env(tool)?
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect())
+    })
+    .await
+}
+
+/// Write `tool`'s connection settings into the .env of the project at `path` (served at `url`).
+#[tauri::command]
+async fn service_env_apply(path: PathBuf, url: String, tool: Tool) -> Res<Vec<env::Change>> {
+    blocking(move || env::sync(&path, &url, &services::laravel_env(tool)?, false)).await
+}
+
+#[tauri::command]
 async fn db_open_heidisql(engine: Tool) -> Res<()> {
     blocking(move || {
         bocaserv_core::db::open_heidisql(&bocaserv_core::db::Target {
@@ -264,6 +281,8 @@ pub fn run() {
             site_unlink,
             site_proxy,
             site_new_laravel,
+            service_env,
+            service_env_apply,
             site_env,
             db_open_heidisql,
             services_status,

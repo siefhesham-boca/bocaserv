@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, IDENTITY, SERVICES, Tool, TOOL_NAMES } from "../api";
 import { InstallModal } from "../InstallModal";
+import { ServiceModal } from "../ServiceModal";
 import { Page, StatusPill, Tile, Toast, useAction, useLoad } from "../ui";
 
 /** Every tool BocaServ can install, by what it is for. One click installs it (and starts a service). */
@@ -61,6 +62,7 @@ export default function Marketplace({ tick }: { tick: number }) {
   const { data: installed, reload: reloadInstalled } = useLoad(api.toolsInstalled, [tick]);
   const { data: services, reload: reloadServices } = useLoad(api.servicesStatus, [tick]);
   const [installing, setInstalling] = useState<Tool | null>(null);
+  const [settings, setSettings] = useState<Tool | null>(null);
   const action = useAction();
   const reload = () => (reloadInstalled(), reloadServices());
   const run = (key: string, label: string, fn: () => Promise<unknown>) => action.run(key, label, async () => (await fn(), reload()));
@@ -103,6 +105,11 @@ export default function Marketplace({ tick }: { tick: number }) {
                         </button>
                       )
                     ) : null}
+                    {isService && versions.length > 0 && (
+                      <button className="link" disabled={!!action.busy} onClick={() => setSettings(tool)}>
+                        Settings
+                      </button>
+                    )}
                     {versions.length > 0 && (
                       <button className="link" disabled={!!action.busy} onClick={() => setInstalling(tool)}>
                         Add a version
@@ -115,6 +122,7 @@ export default function Marketplace({ tick }: { tick: number }) {
           </div>
         </section>
       ))}
+      {settings && <ServiceModal tool={settings} status={services?.find((s) => s.tool === settings)} action={action} onClose={() => setSettings(null)} onChanged={reload} />}
       {installing && <InstallModal tool={installing} installed={installed?.[installing] ?? []} action={action} onClose={() => setInstalling(null)} onDone={reload} />}
       <Toast action={action} />
     </Page>

@@ -21,6 +21,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Service settings, like Herd: "Settings" on a service (Dashboard or Marketplace) opens its Laravel .env lines (host, port, user, password, keys) to copy, or to add to a project's .env in one click. The Dashboard shows MySQL, PostgreSQL, Redis, Mailpit and whatever else you installed; everything is in the Marketplace.
 - Marketplace: RustFS (S3-compatible storage with a web console; what Lerd uses instead of MinIO, whose free builds have ended), Elasticsearch, OpenSearch (Linux and Windows), and Valkey, Memcached and Beanstalkd (built from their official source on macOS and Linux). All one click to install and start.
 - Marketplace: a page with every tool BocaServ can install, grouped by what it is for (databases, cache, search, mail, languages, tools). One click installs a tool and starts it if it is a service.
 - MongoDB: one-click install and start. BocaServ reads MongoDB's official release list (with sha256s) and picks the build for your system, including your Linux distribution (port 27017).
