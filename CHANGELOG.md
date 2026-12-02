@@ -5,6 +5,8 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-02
+
 ### Fixes
 - MySQL or MariaDB whose root user already has a password (data from another tool) failed everywhere with "Access denied for user root": databases, snapshots, export, and clean shutdown (on Windows it was force-stopped instead). Their settings now ask for the password once (or `boca db password`, asked without echo); it is checked, kept in a MySQL option file only you can read, used by every BocaServ MySQL command, and written as DB_PASSWORD when you connect a project.
 - **Windows:** Autopilot runs could not start (they went through /bin/sh), and Claude Code or Codex installed with npm (a .cmd launcher) was not found. Runs now start the agent directly, with the issue sent on its standard input (no 32K command-line limit), and tell done from failed by the agent's own last event. MCP servers that go through such an npx run via cmd /c.
@@ -62,6 +64,9 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - PostGIS for BocaServ's PostgreSQL: `boca postgres ext add postgis` makes `create extension postgis` and `postgis_topology` work. On Windows it uses the official OSGeo bundle (MD5-checked); on macOS and Linux it builds PostGIS 3.7 with GEOS, PROJ, json-c and GMP from their official sources (SHA-256-pinned). Needs `cmake` and a C/C++ compiler there.
 - Proxies: `boca proxy <name> 127.0.0.1:<port>` and "Add a proxy" in Sites open a server already running on this machine (a Node app, an API) at https://<name>.test with a trusted certificate.
 - Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
+
+### Known limitations
+- The apps are not code-signed yet: on macOS, right-click → Open the first time; on Windows, SmartScreen → "Run anyway".
 
 ## [0.2.0] - 2026-12-01
 
