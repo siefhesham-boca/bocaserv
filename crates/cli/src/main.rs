@@ -600,7 +600,23 @@ fn run(command: Command) -> Result<()> {
                 autopilot::stop(id)?;
                 println!("{id}: stopped");
             }
-            (Some("log"), Some(id)) => print!("{}", autopilot::log(id)?),
+            (Some("log"), Some(id)) => {
+                let a = autopilot::activity(id)?;
+                for (kind, text) in &a.events {
+                    let mark = match kind.as_str() {
+                        "tool" => "▸ ",
+                        "error" => "✗ ",
+                        _ => "",
+                    };
+                    println!("{mark}{text}");
+                }
+                if !a.now.is_empty() {
+                    println!("\nNow: {}", a.now);
+                }
+                if !a.pr.is_empty() {
+                    println!("Pull request: {}", a.pr);
+                }
+            }
             (Some("timemator"), Some(id)) => {
                 autopilot::send_to_timemator(id)?;
                 println!("{id}: sent to Timemator");

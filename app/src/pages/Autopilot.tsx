@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, autopilotApi, AutopilotRun, AutopilotSettings, monitorApi } from "../api";
+import { api, autopilotActivity, autopilotApi, AutopilotActivity, AutopilotRun, AutopilotSettings, AutopilotTask, AUTOPILOT_STAGES, monitorApi } from "../api";
 import { Modal, Page, Toast, useAction, useLoad } from "../ui";
 
 const minutes = (r: AutopilotRun) => {
@@ -20,6 +20,7 @@ export default function Autopilot() {
   const [timemator, setTimemator] = useState(false);
   const [editing, setEditing] = useState(false);
   const [logFor, setLogFor] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const action = useAction();
 
   const loadRuns = () => autopilotApi.runs().then(([r, t]) => (setRuns(r), setTimemator(t)), () => {});
@@ -33,6 +34,36 @@ export default function Autopilot() {
   const agents = ai?.filter((a) => a.path && (a.name.startsWith("Claude") || a.name.startsWith("Codex"))) ?? [];
   const agent = settings?.agent ? agents.find((a) => a.name.toLowerCase().startsWith(settings.agent)) : agents[0];
   const active = new Set(runs?.filter((r) => r.status === "queued" || r.status === "running").map((r) => r.id));
+
+  if (openId) {
+    return (
+      <>
+        <TaskPage
+          id={openId}
+          run={runs?.find((r) => r.id === openId)}
+          task={tasks?.find((t) => t.id === openId)}
+          timemator={timemator}
+          canRun={!!agent && !action.busy}
+          busy={!!action.busy}
+          onBack={() => setOpenId(null)}
+          onAct={(kind, label) => act(kind, openId, label)}
+          onRaw={() => setLogFor(openId)}
+          onPickFolder={() => setEditing(true)}
+        />
+        {editing && settings && (
+          <SettingsModal
+            settings={settings}
+            names={[...new Set((tasks ?? []).map((t) => t.project ?? t.team))].sort()}
+            agents={agents.map((a) => a.name)}
+            onClose={() => setEditing(false)}
+            onSave={(s) => action.run("settings", "Saving Autopilot settings…", async () => (await autopilotApi.saveSettings(s), setEditing(false), reloadSettings(), reloadTasks()))}
+          />
+        )}
+        {logFor && <LogModal id={logFor} onClose={() => setLogFor(null)} />}
+        <Toast action={action} />
+      </>
+    );
+  }
 
   return (
     <Page
@@ -76,7 +107,7 @@ export default function Autopilot() {
                 {runs.map((r) => (
                   <div className="svc-row" key={r.id}>
                     <span className={`dot${r.status === "running" ? " busy" : r.status === "done" ? " on" : ""}`} aria-hidden />
-                    <div className="grow">
+                    <button className="row-open grow" onClick={() => setOpenId(r.id)}>
                       <div className="title">
                         <span className="mono">{r.id}</span> {r.title}
                       </div>
@@ -84,9 +115,6 @@ export default function Autopilot() {
                         {STATUS[r.status]}
                         {r.started > 0 && ` · ${minutes(r)}`} · {r.agent} · {r.folder}
                       </div>
-                    </div>
-                    <button className="btn ghost sm" onClick={() => setLogFor(r.id)}>
-                      Output
                     </button>
                     {r.status === "running" || r.status === "queued" ? (
                       <button className="btn sm" disabled={!!action.busy} onClick={() => act("stop", r.id, `Stopping ${r.id}…`)}>
@@ -124,14 +152,14 @@ export default function Autopilot() {
               <div className="list">
                 {tasks.map((t) => (
                   <div className="svc-row" key={t.id}>
-                    <div className="grow">
+                    <button className="row-open grow" onClick={() => setOpenId(t.id)}>
                       <div className="title">
                         <span className="mono">{t.id}</span> {t.title}
                       </div>
                       <div className="sub">
                         {t.state} · {t.project ?? t.team} · {t.folder ?? "no folder picked"}
                       </div>
-                    </div>
+                    </button>
                     <button className="btn ghost sm" onClick={() => openUrl(t.url)}>
                       Open in Linear
                     </button>
@@ -251,5 +279,238 @@ function LogModal({ id, onClose }: { id: string; onClose: () => void }) {
         {data || "Nothing yet."}
       </pre>
     </Modal>
+  );
+}
+
+/** **bold** and `code` from the agent's and Linear's markdown; everything else stays as written. */
+function Md({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map((part, i) =>
+        part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
+          <strong key={i}>{part.slice(2, -2)}</strong>
+        ) : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+          <code key={i}>{part.slice(1, -1)}</code>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+const startedAt = (secs: number) => new Date(secs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+/** One issue: where its run is, what the agent is doing now, its checklist, everything it did, and the issue text. */
+function TaskPage(p: {
+  id: string;
+  run?: AutopilotRun;
+  task?: AutopilotTask;
+  timemator: boolean;
+  canRun: boolean;
+  busy: boolean;
+  onBack: () => void;
+  onAct: (kind: "queue" | "stop" | "remove" | "timemator", label: string) => void;
+  onRaw: () => void;
+  onPickFolder: () => void;
+}) {
+  const { id, run, task } = p;
+  const [act, setAct] = useState<AutopilotActivity | null>(null);
+  const live = run?.status === "running";
+  const feed = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true); // follow new lines unless you scrolled up to read
+
+  useEffect(() => {
+    if (!run || run.status === "queued") {
+      setAct(null);
+      return;
+    }
+    let gone = false;
+    const load = () => autopilotActivity(id).then((a) => !gone && setAct(a), () => {});
+    load();
+    const t = live ? setInterval(() => document.visibilityState === "visible" && load(), 3000) : undefined;
+    return () => {
+      gone = true;
+      clearInterval(t);
+    };
+  }, [id, run?.status, live]);
+  useEffect(() => {
+    if (feed.current && pinned.current) feed.current.scrollTop = feed.current.scrollHeight;
+  }, [act?.events.length]);
+
+  const title = run?.title || task?.title || id;
+  const url = run?.url || task?.url || "";
+  const description = task?.description || run?.description || "";
+  const folder = run?.folder || task?.folder;
+  const noPr = run?.status === "done" && !!act && !act.pr;
+  const status = noPr ? "Ended without a pull request" : run ? STATUS[run.status] : "Not run yet";
+  const reached = act?.reached ?? -1;
+  const failed = run?.status === "failed" || run?.status === "stopped" || !!act?.failed;
+  const last = AUTOPILOT_STAGES.length - 1;
+
+  return (
+    <Page
+      title={title}
+      subtitle={[id, task?.state, task?.project ?? task?.team, folder].filter(Boolean).join(" · ")}
+      actions={
+        <>
+          <button className="btn ghost" onClick={p.onBack}>
+            Back to Autopilot
+          </button>
+          {url && (
+            <button className="btn" onClick={() => openUrl(url)}>
+              Open in Linear
+            </button>
+          )}
+          {act?.pr && (
+            <button className="btn" onClick={() => openUrl(act.pr)}>
+              Open pull request
+            </button>
+          )}
+          {run?.status === "running" || run?.status === "queued" ? (
+            <button className="btn" disabled={p.busy} onClick={() => p.onAct("stop", `Stopping ${id}…`)}>
+              Stop
+            </button>
+          ) : folder ? (
+            <button className="btn primary" disabled={!p.canRun} onClick={() => p.onAct("queue", `Queueing ${id}…`)}>
+              {run ? "Run again" : "Run"}
+            </button>
+          ) : (
+            <button className="btn primary" onClick={p.onPickFolder}>
+              Pick folder
+            </button>
+          )}
+        </>
+      }
+    >
+      <ol className={`stages${failed ? " failed" : ""}${live ? " live" : ""}`} aria-label={`${status}${reached >= 0 ? `: ${AUTOPILOT_STAGES[reached]}` : ""}`}>
+        {AUTOPILOT_STAGES.map((s, i) => (
+          <li key={s} className={i < reached || (i === reached && i === last) ? "done" : i === reached ? "cur" : ""}>
+            <i aria-hidden />
+            <span>{s}</span>
+          </li>
+        ))}
+      </ol>
+
+      {live && act?.now && (
+        <div className="now">
+          <span className="dot busy" aria-hidden />
+          <span className="grow">{act.now}</span>
+        </div>
+      )}
+      {!run && <p className="muted">Not run yet. Running it reads the issue, makes a branch, changes the code, runs the tests, commits and opens a pull request for you to review.</p>}
+      {run?.status === "queued" && <p className="muted">Waiting for the run before it in {folder} to finish.</p>}
+
+      {run && run.status !== "queued" && (
+        <div className="stats">
+          <div className="stat">
+            <span className="stat-label">Status</span>
+            <span className="stat-value small">{status}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Time</span>
+            <span className="stat-value small">
+              {minutes(run)}
+              <span className="faint"> · from {startedAt(run.started)}</span>
+            </span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Agent</span>
+            <span className="stat-value small">{act?.model || run.agent}</span>
+          </div>
+          <div className="stat">
+            <span className="stat-label">Branch</span>
+            <span className="stat-value small mono">{act?.branch || "Not made yet"}</span>
+          </div>
+          {(act?.cost != null || !!act?.tokens) && (
+            <div className="stat">
+              <span className="stat-label">Usage</span>
+              <span className="stat-value small">
+                {act?.cost != null ? `$${act.cost.toFixed(2)}` : ""}
+                <span className="faint">{act?.tokens ? ` ${Math.round(act.tokens / 1000)}k tokens` : ""}</span>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {run && !live && run.status !== "queued" && (
+        <div className="row-actions">
+          {p.timemator && run.started > 0 && (
+            <button className="btn" disabled={p.busy || run.sent_to_timemator} onClick={() => p.onAct("timemator", `Sending ${minutes(run)} to Timemator…`)}>
+              {run.sent_to_timemator ? "Sent to Timemator" : `Send ${minutes(run)} to Timemator`}
+            </button>
+          )}
+          <button
+            className="btn ghost"
+            disabled={p.busy}
+            onClick={() => {
+              p.onAct("remove", `Removing ${id}…`);
+              p.onBack();
+            }}
+          >
+            Remove this run
+          </button>
+        </div>
+      )}
+
+      {noPr && <div className="banner">The agent stopped before opening a pull request. Its last messages say why and what it needs from you.</div>}
+      {act?.summary && !live && (
+        <section className="group">
+          <h2 className="group-title">Summary</h2>
+          <div className="card prose">
+            <Md text={act.summary} />
+          </div>
+        </section>
+      )}
+
+      <div className="task-cols">
+        {run && run.status !== "queued" && (
+          <section className="group">
+            <div className="group-head">
+              <h2 className="group-title">Activity{act ? ` · ${act.events.length} steps` : ""}</h2>
+              <button className="btn ghost sm" onClick={p.onRaw}>
+                Raw output
+              </button>
+            </div>
+            <div
+              className="feed"
+              ref={feed}
+              onScroll={(e) => {
+                const f = e.currentTarget;
+                pinned.current = f.scrollHeight - f.scrollTop - f.clientHeight < 40;
+              }}
+            >
+              {!act && <p className="faint">Reading…</p>}
+              {act?.events.length === 0 && <p className="faint">Nothing yet.</p>}
+              {act?.events.map(([kind, text], i) => (
+                <div key={i} className={`ev ${kind}`}>
+                  {kind === "say" || kind === "info" ? <Md text={text} /> : text}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        <div className="task-side">
+          {!!act?.todos.length && (
+            <section className="group">
+              <h2 className="group-title">Plan</h2>
+              <ul className="todos">
+                {act.todos.map(([text, st], i) => (
+                  <li key={i} className={st} aria-label={`${text}${st === "done" ? ", done" : st === "doing" ? ", in progress" : ""}`}>
+                    <i aria-hidden />
+                    <span>{text}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section className="group">
+            <h2 className="group-title">Issue</h2>
+            <div className="card prose">{description.trim() ? <Md text={description.trim()} /> : <span className="faint">No description in Linear.</span>}</div>
+          </section>
+        </div>
+      </div>
+    </Page>
   );
 }

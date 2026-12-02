@@ -297,6 +297,11 @@ async fn autopilot_settings_set(settings: autopilot::Settings) -> Res<()> {
 }
 
 #[tauri::command]
+async fn autopilot_activity(id: String) -> Res<autopilot::Activity> {
+    blocking(move || autopilot::activity(&id)).await
+}
+
+#[tauri::command]
 async fn autopilot_tasks() -> Res<Vec<autopilot::Task>> {
     blocking(autopilot::tasks).await
 }
@@ -490,6 +495,7 @@ pub fn run() {
             site_queue_action,
             autopilot_settings,
             autopilot_settings_set,
+            autopilot_activity,
             autopilot_tasks,
             autopilot_runs,
             autopilot_do,

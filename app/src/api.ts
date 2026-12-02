@@ -178,7 +178,7 @@ export const phpApi = {
 
 export type AutopilotSettings = { linear_api_key: string; agent: string; instructions: string; projects: Record<string, string> };
 export type AutopilotTask = { id: string; title: string; url: string; state: string; project: string | null; team: string; description: string; folder: string | null };
-export type AutopilotRun = { id: string; title: string; url: string; folder: string; agent: string; started: number; finished: number; status: "queued" | "running" | "done" | "failed" | "stopped"; sent_to_timemator: boolean };
+export type AutopilotRun = { id: string; title: string; url: string; folder: string; agent: string; started: number; finished: number; status: "queued" | "running" | "done" | "failed" | "stopped"; sent_to_timemator: boolean; description: string };
 export const autopilotApi = {
   settings: () => invoke<AutopilotSettings>("autopilot_settings"),
   saveSettings: (settings: AutopilotSettings) => invoke<void>("autopilot_settings_set", { settings }),
@@ -187,3 +187,18 @@ export const autopilotApi = {
   runs: () => invoke<[AutopilotRun[], boolean]>("autopilot_runs"),
   act: (action: "queue" | "stop" | "remove" | "timemator" | "log", id: string) => invoke<string>("autopilot_do", { action, id }),
 };
+export type AutopilotActivity = {
+  reached: number;
+  now: string;
+  todos: [string, "done" | "doing" | "todo"][];
+  events: [kind: "say" | "tool" | "error" | "info", text: string][];
+  branch: string;
+  pr: string;
+  model: string;
+  cost: number | null;
+  tokens: number;
+  summary: string;
+  failed: boolean;
+};
+export const AUTOPILOT_STAGES = ["Reading the issue", "Branch", "Code changes", "Tests", "Commit", "Pull request", "Finished"];
+export const autopilotActivity = (id: string) => invoke<AutopilotActivity>("autopilot_activity", { id });
