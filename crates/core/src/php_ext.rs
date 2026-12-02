@@ -82,6 +82,11 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
         bail!("at least one extension is required");
     }
     let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    if tools::version_key(&minor) >= vec![8, 4] && exts.iter().any(|e| e == "imap") {
+        bail!(
+            "imap is no longer part of PHP since 8.4 (it moved to PECL), so it can't be built into PHP {minor}; remove it from the list"
+        );
+    }
     let list = exts.join(",");
     let work = build_dir();
     let spc = spc_binary(&work)?;

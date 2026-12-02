@@ -51,8 +51,13 @@ enum Command {
     Park { path: Option<std::path::PathBuf> },
     /// Stop serving the projects inside PATH (default: current folder)
     Unpark { path: Option<std::path::PathBuf> },
-    /// Serve the current folder as <name>.test (default: the folder name)
-    Link { name: Option<String> },
+    /// Serve the current folder as <name>.test (default: the folder name). The type is detected unless you pass --type
+    /// laravel, php, static or node (a Node app BocaServ runs with `npm run dev`/`start` and serves over HTTPS)
+    Link {
+        name: Option<String>,
+        #[arg(long = "type")]
+        kind: Option<sites::Driver>,
+    },
     /// Point this project's .env (APP_URL, ASSET_URL, SESSION_DOMAIN, …) at its BocaServ URL
     Env {
         /// Only show what would change
@@ -84,6 +89,12 @@ enum Command {
     Services,
     /// Start, stop or restart a service: `boca service start mysql`
     Service { action: String, tool: Tool },
+    /// Create a new Laravel project in the current folder and serve it: `boca new laravel shop`
+    New {
+        /// Only "laravel" for now
+        kind: String,
+        name: String,
+    },
     /// Serve https://<name>.test by forwarding to a server on this machine: `boca proxy api 127.0.0.1:3000`
     Proxy { name: String, target: String },
     /// Choose a tool version for this project inside BocaServ (no file in the project); `--remove` goes back to what the project asks for
@@ -300,8 +311,8 @@ fn run(command: Command) -> Result<()> {
             sites::unpark(&dir)?;
             println!("Unparked {}", dir.display());
         }
-        Command::Link { name } => {
-            let name = sites::link(&std::env::current_dir()?, name.as_deref())?;
+        Command::Link { name, kind } => {
+            let name = sites::link(&std::env::current_dir()?, name.as_deref(), kind)?;
             println!("Linked {name}");
             sync_env(false, None, false)?;
             print_sites()?;
@@ -375,6 +386,17 @@ fn run(command: Command) -> Result<()> {
                 _ => anyhow::bail!("action must be start, stop or restart"),
             }
             println!("{tool}: {action} done");
+        }
+        Command::New { kind, name } => {
+            if kind != "laravel" {
+                anyhow::bail!("`boca new` creates Laravel projects: `boca new laravel <name>`");
+            }
+            println!("Creating {name} with Composer (a minute or two)…");
+            let dir = sites::new_laravel(&std::env::current_dir()?, &name)?;
+            std::env::set_current_dir(&dir)?;
+            sync_env(false, None, false)?;
+            println!("Created {}", dir.display());
+            print_sites()?;
         }
         Command::Proxy { name, target } => {
             let name = sites::proxy(&name, &target)?;

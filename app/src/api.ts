@@ -25,7 +25,7 @@ export type Check = { name: string; ok: boolean; detail: string; fix: Fix | null
 export type Site = {
   name: string;
   path: string;
-  driver: "laravel" | "php" | "static" | "proxy";
+  driver: "laravel" | "php" | "static" | "node" | "proxy";
   root: string;
   php: string | null;
   url: string;
@@ -63,7 +63,9 @@ export const api = {
   sitesRunning: () => invoke<boolean>("sites_running"),
   sitesStart: () => invoke<void>("sites_start"),
   sitesStop: () => invoke<void>("sites_stop"),
-  siteLink: (path: string, name: string | null) => invoke<EnvChange[]>("site_link", { path, name }),
+  /** `kind`: laravel, php, static or node; null detects it. */
+  siteLink: (path: string, name: string | null, kind: string | null = null) => invoke<EnvChange[]>("site_link", { path, name, kind }),
+  siteNewLaravel: (parent: string, name: string) => invoke<EnvChange[]>("site_new_laravel", { parent, name }),
   siteUnlink: (name: string) => invoke<void>("site_unlink", { name }),
   siteProxy: (name: string, target: string) => invoke<string>("site_proxy", { name, target }),
   siteEnv: (path: string, url: string, db: Tool | null, mail: boolean, dryRun: boolean) =>

@@ -6,6 +6,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- Web server: stopping or reloading could wait forever while a browser or a dev server kept a connection open; open connections now get 3 seconds.
 - The Open button next to each site did nothing: the app was not allowed to open web addresses. It opens the site in your browser again.
 - Adding a PHP extension on macOS stopped with "Cannot find pkg-config" and asked you to run `spc doctor`. BocaServ now runs that step itself, and builds in a folder without spaces (spc breaks on "Application Support").
 - Version lists failed with "http status: 403" once GitHub's API limit (60 requests an hour per network) was used up; they now fall back to GitHub's public tags feed.
@@ -13,11 +14,14 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - The Dashboard refreshes when you come back to the window and every 15 seconds, so tools installed from the terminal and services that stop on their own show up.
 
 ### Updates
+- Projects: when you add a project you can pick its type (Automatic, Laravel, PHP, Static or Node.js); Automatic detects it as before, now including Node.js. `boca link --type node`.
 - Installing MySQL, PostgreSQL, Redis or Mailpit also starts it: one click and it is running.
 - MySQL installs in one click like every other tool: BocaServ downloads it from MySQL's own download server (cdn.mysql.com) and checks the MD5 published next to it. Only versions still published there are offered.
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Node.js projects: BocaServ runs `npm run dev` (or `start`) with the project's Node version on its own port and serves it at https://<name>.test; it starts and stops with your sites.
+- New Laravel project: "New Laravel project" in Sites (or `boca new laravel <name>`) creates it with Composer and serves it right away.
 - Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
 - Proxies: `boca proxy <name> 127.0.0.1:<port>` and "Add a proxy" in Sites open a server already running on this machine (a Node app, an API) at https://<name>.test with a trusted certificate.
 

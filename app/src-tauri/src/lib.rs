@@ -116,12 +116,30 @@ async fn sites_stop() -> Res<()> {
 
 /// Link a folder and point its .env at the new URL. Returns the .env changes.
 #[tauri::command]
-async fn site_link(path: PathBuf, name: Option<String>) -> Res<Vec<env::Change>> {
+async fn site_link(
+    path: PathBuf,
+    name: Option<String>,
+    kind: Option<String>,
+) -> Res<Vec<env::Change>> {
     blocking(move || {
-        let name = sites::link(&path, name.as_deref())?;
+        let kind = kind.map(|k| k.parse()).transpose()?;
+        let name = sites::link(&path, name.as_deref(), kind)?;
         let site = sites::list()?.into_iter().find(|s| s.name == name);
         match site {
             Some(s) => env::sync(&path, &s.url, &[], false),
+            None => Ok(vec![]),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn site_new_laravel(parent: PathBuf, name: String) -> Res<Vec<env::Change>> {
+    blocking(move || {
+        let dir = sites::new_laravel(&parent, &name)?;
+        let site = sites::list()?.into_iter().find(|s| s.path == dir);
+        match site {
+            Some(s) => env::sync(&dir, &s.url, &[], false),
             None => Ok(vec![]),
         }
     })
@@ -245,6 +263,7 @@ pub fn run() {
             site_link,
             site_unlink,
             site_proxy,
+            site_new_laravel,
             site_env,
             db_open_heidisql,
             services_status,

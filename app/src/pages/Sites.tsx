@@ -16,19 +16,32 @@ export default function Sites({ tick }: { tick: number }) {
   const action = useAction();
   const [envFor, setEnvFor] = useState<Site | null>(null);
   const [addingProxy, setAddingProxy] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const refresh = () => (reload(), reloadRunning());
 
   const pickFolder = async () => {
     const dir = await open({ directory: true });
     return typeof dir === "string" ? dir : null;
   };
+  // Pick the folder, then choose its type (Automatic detects it).
   const addProject = async () => {
     const dir = await pickFolder();
-    if (!dir) return;
+    if (dir) setAdding(dir);
+  };
+  const link = (dir: string, kind: string | null) => {
+    setAdding(null);
     action.run("add", "Adding the project…", async () => {
-      const changes = await api.siteLink(dir, null);
+      const changes = await api.siteLink(dir, null, kind);
       refresh();
       if (changes.length) await message(`Its .env now points at the new address:\n\n${describe(changes)}\n\nThe original is saved as .env.bocaserv.bak.`, { title: "Project added" });
+    });
+  };
+  const newLaravel = (parent: string, name: string) => {
+    setCreating(false);
+    action.run("new", `Creating ${name} with Composer (a minute or two)…`, async () => {
+      await api.siteNewLaravel(parent, name);
+      refresh();
     });
   };
   const addFolder = async () => {
@@ -46,6 +59,9 @@ export default function Sites({ tick }: { tick: number }) {
       subtitle={running ? "Every site is live over HTTPS, on its own PHP version." : "The web server is off. Start it from the Dashboard to open your sites."}
       actions={
         <>
+          <button className="btn lg" onClick={() => setCreating(true)} disabled={!!action.busy}>
+            New Laravel project
+          </button>
           <button className="btn lg" onClick={() => setAddingProxy(true)} disabled={!!action.busy}>
             Add a proxy
           </button>
@@ -73,11 +89,13 @@ export default function Sites({ tick }: { tick: number }) {
             <Tile text={s.name.slice(0, 2).toUpperCase()} color={colorOf(s.name)} small />
             <div className="grow">
               <div className="title">{s.url.replace("https://", "")}</div>
-              <div className="sub" title={s.proxy ?? s.path}>
-                {s.proxy ? `Forwards to ${s.proxy}` : s.path}
+              <div className="sub" title={s.driver === "proxy" ? s.proxy ?? "" : s.path}>
+                {s.driver === "proxy" ? `Forwards to ${s.proxy}` : s.path}
               </div>
             </div>
-            {s.driver === "proxy" ? (
+            {s.driver === "node" ? (
+              <span className="pill">Node.js</span>
+            ) : s.driver === "proxy" ? (
               <span className="pill">Proxy</span>
             ) : s.driver === "static" ? (
               <span className="pill">Static</span>
@@ -118,6 +136,8 @@ export default function Sites({ tick }: { tick: number }) {
       </div>
       {envFor && <EnvModal site={envFor} onClose={() => setEnvFor(null)} action={action} />}
       {addingProxy && <ProxyModal onClose={() => setAddingProxy(false)} action={action} onDone={refresh} />}
+      {adding && <AddProjectModal dir={adding} onClose={() => setAdding(null)} onAdd={(kind) => link(adding, kind)} />}
+      {creating && <NewLaravelModal onClose={() => setCreating(false)} pickFolder={pickFolder} onCreate={newLaravel} />}
       <Toast action={action} />
     </Page>
   );
@@ -210,6 +230,83 @@ function ProxyModal({ onClose, action, onDone }: { onClose: () => void; action: 
         <span className="muted">Forwards to</span>
         <input placeholder="127.0.0.1:3000" value={target} onChange={(e) => setTarget(e.target.value)} />
       </label>
+    </Modal>
+  );
+}
+
+const KINDS: { value: string | null; label: string }[] = [
+  { value: null, label: "Automatic (detect it)" },
+  { value: "laravel", label: "Laravel" },
+  { value: "php", label: "PHP" },
+  { value: "static", label: "Static site (HTML)" },
+  { value: "node", label: "Node.js (BocaServ runs npm run dev / start)" },
+];
+
+/** Choose how a picked folder is served. */
+function AddProjectModal({ dir, onClose, onAdd }: { dir: string; onClose: () => void; onAdd: (kind: string | null) => void }) {
+  const [kind, setKind] = useState("");
+  return (
+    <Modal
+      title="Add a project"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={() => onAdd(kind || null)}>
+            Add project
+          </button>
+        </>
+      }
+    >
+      <p className="muted">{dir}</p>
+      <label className="stack">
+        <span className="muted">Project type</span>
+        <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          {KINDS.map((k) => (
+            <option key={k.label} value={k.value ?? ""}>
+              {k.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </Modal>
+  );
+}
+
+/** Create a Laravel project with Composer in a folder you pick, then serve it at https://name.test. */
+function NewLaravelModal({ onClose, pickFolder, onCreate }: { onClose: () => void; pickFolder: () => Promise<string | null>; onCreate: (parent: string, name: string) => void }) {
+  const [name, setName] = useState("");
+  const [parent, setParent] = useState<string | null>(null);
+  return (
+    <Modal
+      title="New Laravel project"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!name.trim() || !parent} onClick={() => parent && onCreate(parent, name.trim())}>
+            Create {name.trim() || "project"}
+          </button>
+        </>
+      }
+    >
+      <label className="stack">
+        <span className="muted">Name (also its address: name.test)</span>
+        <input autoFocus placeholder="shop" value={name} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <div className="stack">
+        <span className="muted">Create it in</span>
+        <div className="row">
+          <span className="grow">{parent ?? "No folder chosen"}</span>
+          <button className="btn" onClick={async () => setParent((await pickFolder()) ?? parent)}>
+            Choose folder…
+          </button>
+        </div>
+      </div>
     </Modal>
   );
 }

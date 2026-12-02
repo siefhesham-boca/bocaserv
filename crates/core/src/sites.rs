@@ -27,6 +27,8 @@ pub struct Config {
     pub parked: Vec<PathBuf>,
     /// name -> folder
     pub links: BTreeMap<String, PathBuf>,
+    /// name -> the type chosen when it was added, instead of detecting it (`boca link --type node`).
+    pub kinds: BTreeMap<String, Driver>,
     /// name -> local URL that <name>.<tld> forwards to (Node apps and other servers): `boca proxy`.
     pub proxies: BTreeMap<String, String>,
 }
@@ -45,6 +47,7 @@ impl Default for Config {
             parked: vec![],
             links: BTreeMap::new(),
             proxies: BTreeMap::new(),
+            kinds: BTreeMap::new(),
         }
     }
 }
@@ -66,12 +69,14 @@ fn save(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Driver {
     Laravel,
     Php,
     Static,
+    /// A Node.js app BocaServ runs (`npm run dev` / `start`) and forwards to.
+    Node,
     /// Forwards to a local server (`Site::proxy`).
     Proxy,
 }
@@ -103,9 +108,56 @@ pub fn detect(dir: &Path) -> Option<(Driver, PathBuf)> {
         Some((Driver::Static, public))
     } else if dir.join("index.html").is_file() {
         Some((Driver::Static, dir.to_path_buf()))
+    } else if node_script(dir).is_some() {
+        Some((Driver::Node, dir.to_path_buf()))
     } else {
         None
     }
+}
+
+/// The npm script that runs a Node project: "dev" if it has one, else "start".
+pub fn node_script(dir: &Path) -> Option<String> {
+    let pkg: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("package.json")).ok()?).ok()?;
+    let scripts = pkg.get("scripts")?.as_object()?;
+    ["dev", "start"]
+        .into_iter()
+        .find(|s| scripts.contains_key(*s))
+        .map(str::to_string)
+}
+
+/// A stable port per Node site in 41000–41999, away from the ports dev tools usually take.
+pub fn node_port(name: &str) -> u16 {
+    let h = name
+        .bytes()
+        .fold(5381u32, |h, b| h.wrapping_mul(33).wrapping_add(b as u32));
+    41000 + (h % 1000) as u16
+}
+
+impl std::str::FromStr for Driver {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s.to_lowercase().as_str() {
+            "laravel" => Driver::Laravel,
+            "php" => Driver::Php,
+            "static" | "html" => Driver::Static,
+            "node" | "nodejs" | "node.js" => Driver::Node,
+            _ => bail!("unknown project type '{s}' (laravel, php, static, node)"),
+        })
+    }
+}
+
+/// What `dir` is served as: the chosen type if there is one (with its folder), else what `detect` finds.
+fn site_kind(dir: &Path, chosen: Option<Driver>) -> Option<(Driver, PathBuf)> {
+    let Some(kind) = chosen else {
+        return detect(dir);
+    };
+    let public = dir.join("public");
+    let root = match kind {
+        Driver::Laravel | Driver::Php | Driver::Static if public.is_dir() => public,
+        _ => dir.to_path_buf(),
+    };
+    Some((kind, root))
 }
 
 /// A valid host label from a folder name: "My App_2" -> "my-app-2".
@@ -141,11 +193,11 @@ pub fn list() -> Result<Vec<Site>> {
     found.extend(cfg.links.clone());
     let mut sites = Vec::new();
     for (name, path) in found {
-        let Some((driver, root)) = detect(&path) else {
+        let Some((driver, root)) = site_kind(&path, cfg.kinds.get(&name).copied()) else {
             continue;
         };
         let php = match driver {
-            Driver::Static => None,
+            Driver::Static | Driver::Node | Driver::Proxy => None,
             // None if no matching PHP is installed: the site is still listed, but `start` refuses to serve it.
             _ => versions::resolve(Tool::Php, &path).ok().map(|r| r.version),
         };
@@ -154,6 +206,8 @@ pub fn list() -> Result<Vec<Site>> {
             cfg.tld,
             port_suffix(cfg.https_port, 443)
         );
+        let proxy =
+            (driver == Driver::Node).then(|| format!("http://127.0.0.1:{}", node_port(&name)));
         sites.push(Site {
             name,
             path,
@@ -161,7 +215,7 @@ pub fn list() -> Result<Vec<Site>> {
             root,
             php,
             url,
-            proxy: None,
+            proxy,
         });
     }
     for (name, target) in &cfg.proxies {
@@ -242,7 +296,54 @@ pub fn unpark(dir: &Path) -> Result<()> {
 }
 
 /// Link `dir` as `name` (default: the folder name). Returns the site name.
-pub fn link(dir: &Path, name: Option<&str>) -> Result<String> {
+/// Create a new Laravel project `name` inside `parent` with Composer (`laravel/laravel`), then serve it.
+/// Returns the project folder. Composer and PHP run through BocaServ's shims (the global default versions).
+pub fn new_laravel(parent: &Path, name: &str) -> Result<PathBuf> {
+    let folder = site_name(name);
+    if folder.is_empty() {
+        bail!("give the project a name");
+    }
+    let parent =
+        paths::canonical(parent).with_context(|| format!("{} does not exist", parent.display()))?;
+    let dir = parent.join(&folder);
+    if dir.exists() {
+        bail!("{} already exists", dir.display());
+    }
+    let composer = crate::shims::bin_dir().join(crate::proc::exe("composer"));
+    if !composer.exists() {
+        bail!("install PHP and Composer first");
+    }
+    fs::create_dir_all(run_dir())?;
+    let log = run_dir().join(format!("new-{folder}.log"));
+    let out = fs::File::create(&log)?;
+    let status = Command::new(&composer)
+        .args([
+            "create-project",
+            "laravel/laravel",
+            &folder,
+            "--no-interaction",
+            "--prefer-dist",
+        ])
+        .current_dir(&parent)
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .status()
+        .context("running composer")?;
+    if !status.success() {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        let tail: Vec<&str> = text.lines().rev().take(8).collect();
+        bail!(
+            "creating the Laravel project failed:\n{}",
+            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+        );
+    }
+    link(&dir, Some(&folder), Some(Driver::Laravel))?;
+    Ok(dir)
+}
+
+/// Serve `dir` as <name>.<tld>. `kind` fixes the project type; None detects it.
+pub fn link(dir: &Path, name: Option<&str>, kind: Option<Driver>) -> Result<String> {
     let dir = paths::canonical(dir).with_context(|| format!("{} does not exist", dir.display()))?;
     let folder = dir
         .file_name()
@@ -252,14 +353,24 @@ pub fn link(dir: &Path, name: Option<&str>) -> Result<String> {
     if name.is_empty() {
         bail!("cannot make a site name from '{folder}'; pass one: boca link <name>");
     }
-    if detect(&dir).is_none() {
+    if kind == Some(Driver::Node) && node_script(&dir).is_none() {
         bail!(
-            "{} has no index.php or index.html (also checked public/)",
+            "{} has no package.json with a \"dev\" or \"start\" script",
+            dir.display()
+        );
+    }
+    if kind.is_none() && detect(&dir).is_none() {
+        bail!(
+            "{} has no index.php or index.html (also checked public/) and no package.json with a dev or start script",
             dir.display()
         );
     }
     let mut cfg = load()?;
     cfg.links.insert(name.clone(), dir);
+    match kind {
+        Some(k) => cfg.kinds.insert(name.clone(), k),
+        None => cfg.kinds.remove(&name),
+    };
     save(&cfg)?;
     reload_if_running()?;
     Ok(name)
@@ -345,7 +456,7 @@ pub fn caddyfile(cfg: &Config, sites: &[Site]) -> String {
     let home = paths::home();
     let run = run_dir();
     let mut out = format!(
-        "{{\n\tadmin \"{admin}\"\n\thttp_port {http}\n\thttps_port {https}\n\tlocal_certs\n\tskip_install_trust\n\tstorage file_system \"{storage}\"\n\tlog {{\n\t\toutput file \"{log}\"\n\t}}\n}}\n",
+        "{{\n\tadmin \"{admin}\"\n\thttp_port {http}\n\thttps_port {https}\n\tlocal_certs\n\tskip_install_trust\n\tgrace_period 3s\n\tstorage file_system \"{storage}\"\n\tlog {{\n\t\toutput file \"{log}\"\n\t}}\n}}\n",
         admin = admin_address(),
         http = cfg.http_port,
         https = cfg.https_port,
@@ -529,6 +640,10 @@ pub fn start() -> Result<Vec<Site>> {
         start_php(v, &run)?;
     }
 
+    for s in sites.iter().filter(|s| s.driver == Driver::Node) {
+        start_node(s, &run)?;
+    }
+
     // DNS responder for *.<tld>, a detached `__dns` process of this same binary (CLI or app).
     let dns_pid = run.join("dns.pid");
     if !pid_alive(&dns_pid) {
@@ -581,7 +696,46 @@ pub fn start() -> Result<Vec<Site>> {
     Ok(sites)
 }
 
-/// Stop Caddy, the DNS responder and every PHP server.
+/// Run a Node site's dev/start script on its port, through BocaServ's shims so the project's Node version is used.
+/// Output goes to `<run>/node-<name>.log`.
+fn start_node(site: &Site, run: &Path) -> Result<()> {
+    let pid = run.join(format!("node-{}.pid", site.name));
+    if pid_alive(&pid) {
+        return Ok(());
+    }
+    let script = node_script(&site.path)
+        .ok_or_else(|| anyhow!("{} has no dev or start script in package.json", site.name))?;
+    let port = node_port(&site.name).to_string();
+    let npm = crate::shims::bin_dir().join(crate::proc::exe("npm"));
+    let mut cmd = Command::new(&npm);
+    cmd.args(["run", &script]);
+    // Vite ignores PORT, so pass it the port itself; most other dev servers (Next, Nuxt, Express apps) read PORT.
+    let pkg = fs::read_to_string(site.path.join("package.json")).unwrap_or_default();
+    if pkg.contains("vite") {
+        cmd.args(["--", "--port", &port, "--strictPort", "--host", "127.0.0.1"]);
+    }
+    let path = std::env::join_paths([crate::shims::bin_dir()].into_iter().chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))?;
+    let log = fs::File::create(run.join(format!("node-{}.log", site.name)))?;
+    cmd.current_dir(&site.path)
+        .env("PORT", &port)
+        .env("HOST", "127.0.0.1")
+        .env("PATH", path)
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    // Its own process group, so stopping it also stops what npm started (node, vite, …).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("starting {} ({})", site.name, npm.display()))?;
+    fs::write(&pid, child.id().to_string())?;
+    Ok(())
+}
+
+/// Stop Caddy, the DNS responder, every PHP server and every Node app.
 pub fn stop() -> Result<()> {
     let run = run_dir();
     if is_running() {
@@ -608,6 +762,18 @@ pub fn stop() -> Result<()> {
             if name.starts_with("php-") && name.ends_with(".pid") {
                 if let Ok(pid) = fs::read_to_string(e.path()) {
                     crate::proc::stop(&pid, Some("QUIT"));
+                }
+                let _ = fs::remove_file(e.path());
+            }
+            if name.starts_with("node-") && name.ends_with(".pid") {
+                if let Ok(pid) = fs::read_to_string(e.path()) {
+                    // The whole group on macOS/Linux (taskkill /T does the tree on Windows).
+                    let target = if cfg!(windows) {
+                        pid.trim().to_string()
+                    } else {
+                        format!("-{}", pid.trim())
+                    };
+                    crate::proc::stop(&target, Some("TERM"));
                 }
                 let _ = fs::remove_file(e.path());
             }
