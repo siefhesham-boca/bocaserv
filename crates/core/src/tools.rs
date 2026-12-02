@@ -276,6 +276,16 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
             }
             let _ = fs::remove_file(&file);
         }
+        // Meilisearch's Linux builds track new glibc releases: refuse one this system can't run, with a clear reason.
+        if tool == Tool::Meilisearch
+            && platform().os == Os::Linux
+            && let Some((maj, min)) = glibc_needed(&fs::read(staging.join("meilisearch"))?)
+            && !glibc_at_least(maj, min)
+        {
+            bail!(
+                "Meilisearch {version}'s Linux build needs glibc {maj}.{min} or newer (Ubuntu 24.04+, Debian 13+); Typesense also works for Laravel Scout"
+            );
+        }
         if tool == Tool::Php && platform().os == Os::Windows {
             // Windows PHP ships its extensions as DLLs, all off: write a php.ini that turns on the common ones.
             // redis isn't shipped with PHP: fetch it from PECL like the other platforms' builds include it
@@ -1315,6 +1325,24 @@ pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
 
 /// GET a small text file; one retry, since a dropped or odd response would otherwise fail a whole install.
 /// Prebuilt Linux binaries that need a newer glibc fail only when run; say so before downloading.
+/// The newest glibc symbol version a Linux binary asks for ("GLIBC_2.39" -> (2, 39)).
+fn glibc_needed(binary: &[u8]) -> Option<(u32, u32)> {
+    let needle = b"GLIBC_2.";
+    binary
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, w)| *w == needle)
+        .filter_map(|(i, _)| {
+            let digits: String = binary[i + needle.len()..]
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .map(|&b| b as char)
+                .collect();
+            Some((2, digits.parse().ok()?))
+        })
+        .max()
+}
+
 fn glibc_at_least(major: u32, minor: u32) -> bool {
     let text = std::process::Command::new("getconf")
         .arg("GNU_LIBC_VERSION")
@@ -1461,6 +1489,13 @@ mod tests {
             mysql_cdn("8.4.13"),
             "https://cdn.mysql.com/Downloads/MySQL-8.4"
         );
+    }
+
+    #[test]
+    fn reads_glibc_need_of_a_binary() {
+        let bin = b"\x7fELF..GLIBC_2.17\0GLIBC_2.39\0GLIBC_2.4\0libc.so.6";
+        assert_eq!(glibc_needed(bin), Some((2, 39)));
+        assert_eq!(glibc_needed(b"static binary"), None);
     }
 
     #[test]

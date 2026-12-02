@@ -6,6 +6,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- **Linux:** Meilisearch's builds need glibc 2.39 or newer (Ubuntu 24.04+). On older systems BocaServ now refuses to install it with that reason (and points to Typesense) instead of installing a server that cannot start.
 - Web server: stopping or reloading could wait forever while a browser or a dev server kept a connection open; open connections now get 3 seconds.
 - The Open button next to each site did nothing: the app was not allowed to open web addresses. It opens the site in your browser again.
 - Adding a PHP extension on macOS stopped with "Cannot find pkg-config" and asked you to run `spc doctor`. BocaServ now runs that step itself, and builds in a folder without spaces (spc breaks on "Application Support").
