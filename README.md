@@ -114,6 +114,17 @@ cd ~/Code/my-app && boca env --db postgres --mail   # point DB_* and MAIL_* in .
 
 Mailpit catches every email your apps send; its inbox is at http://127.0.0.1:8025.
 
+PostGIS (with `postgis_topology`) for the newest installed PostgreSQL, or one version with `--postgres 18`:
+
+```bash
+boca postgres ext add postgis   # then in your database: create extension postgis; create extension postgis_topology;
+```
+
+On Windows this unpacks the official OSGeo PostGIS bundle for your PostgreSQL version. On macOS and Linux it builds
+PostGIS 3.7 from its official source, with the GEOS, PROJ, json-c and GMP it needs (checksum-pinned, ~10 minutes).
+That needs a C/C++ compiler, `make` and `cmake` (macOS: Xcode command line tools plus `cmake`; Debian/Ubuntu:
+`sudo apt install build-essential cmake libsqlite3-dev sqlite3 libxml2-dev`). Raster support is not included.
+
 ### SQL from the terminal, and HeidiSQL
 
 ```bash

@@ -27,8 +27,9 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 - Node.js projects: BocaServ runs `npm run dev` (or `start`) with the project's Node version on its own port and serves it at https://<name>.test; it starts and stops with your sites.
 - New Laravel project: "New Laravel project" in Sites (or `boca new laravel <name>`) creates it with Composer and serves it right away.
-- Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
+- PostGIS for BocaServ's PostgreSQL: `boca postgres ext add postgis` makes `create extension postgis` and `postgis_topology` work. On Windows it uses the official OSGeo bundle (MD5-checked); on macOS and Linux it builds PostGIS 3.7 with GEOS, PROJ, json-c and GMP from their official sources (SHA-256-pinned). Needs `cmake` and a C/C++ compiler there.
 - Proxies: `boca proxy <name> 127.0.0.1:<port>` and "Add a proxy" in Sites open a server already running on this machine (a Node app, an API) at https://<name>.test with a trusted certificate.
+- Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
 
 ## [0.2.0] - 2026-12-01
 
