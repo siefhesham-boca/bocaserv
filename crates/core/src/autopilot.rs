@@ -528,30 +528,57 @@ impl Activity {
         }
     }
     /// A shell command the agent ran: which stage it shows, and the branch it made.
+    /// Each part of a chain counts only by what it starts with, so `grep -r tests/` or `cat .git/COMMIT_EDITMSG`
+    /// is reading, not testing or committing.
     fn command(&mut self, cmd: &str) {
-        let c = cmd.to_lowercase();
-        for flag in ["checkout -b ", "switch -c ", "checkout -B "] {
-            if let Some(i) = cmd.find(flag) {
-                self.branch = cmd[i + flag.len()..]
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default()
-                    .trim_matches(['"', '\''])
-                    .to_string();
+        const TESTS: [&str; 16] = [
+            "php artisan test",
+            "vendor/bin/",
+            "./vendor/bin/",
+            "composer test",
+            "composer run",
+            "npm test",
+            "npm run",
+            "pnpm ",
+            "yarn ",
+            "npx ",
+            "bun ",
+            "pytest",
+            "cargo test",
+            "cargo clippy",
+            "go test",
+            "make test",
+        ];
+        for part in cmd.split(['\n', ';', '|', '&']).map(str::trim) {
+            // `git -C <dir> commit` is `git commit`.
+            let words: Vec<&str> = part.split_whitespace().collect();
+            let words = match words.as_slice() {
+                ["git", "-C", _, rest @ ..] => [&["git"][..], rest].concat(),
+                w => w.to_vec(),
+            };
+            let line = words.join(" ");
+            let makes_branch = [
+                "git checkout -b ",
+                "git checkout -B ",
+                "git switch -c ",
+                "git worktree add ",
+            ]
+            .iter()
+            .any(|p| line.starts_with(p));
+            if makes_branch
+                && let Some(i) = words.iter().position(|w| matches!(*w, "-b" | "-B" | "-c"))
+                && let Some(name) = words.get(i + 1)
+            {
+                self.branch = name.trim_matches(['"', '\'']).to_string();
                 self.reach(1);
             }
-        }
-        if c.contains("gh pr create") {
-            self.reach(5);
-        } else if c.contains("git commit") || c.contains("git push") {
-            self.reach(4);
-        } else if [
-            "test", "phpunit", "pest", "phpstan", "pint", "lint", "tsc", "jest", "pytest", "clippy",
-        ]
-        .iter()
-        .any(|w| c.contains(w))
-        {
-            self.reach(3);
+            if line.starts_with("gh pr create") {
+                self.reach(5);
+            } else if line.starts_with("git commit") || line.starts_with("git push") {
+                self.reach(4);
+            } else if TESTS.iter().any(|t| line.starts_with(t)) {
+                self.reach(3);
+            }
         }
     }
 }
@@ -871,6 +898,22 @@ mod tests {
             ),
             (6, Some(1.5), 15, "Fixed it.", "")
         );
+    }
+
+    #[test]
+    fn only_real_commands_move_the_stage() {
+        let mut a = Activity::default();
+        a.command("grep -rn middleware tests/ | head && cat .git/COMMIT_EDITMSG && ls vendor/bin");
+        assert_eq!(a.reached, 0);
+        a.command("git worktree add ../playbooks-4428 -b feature/core-4428-capture main");
+        assert_eq!(
+            (a.reached, a.branch.as_str()),
+            (1, "feature/core-4428-capture")
+        );
+        a.command("cd ../playbooks-4428 && ./vendor/bin/pest --filter Capture");
+        assert_eq!(a.reached, 3);
+        a.command("git -C ../playbooks-4428 commit -m 'Capture API'");
+        assert_eq!(a.reached, 4);
     }
 
     #[test]
