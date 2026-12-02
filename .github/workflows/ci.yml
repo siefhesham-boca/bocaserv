@@ -65,7 +65,7 @@ jobs:
           export BOCASERV_HOME="$RUNNER_TEMP/boca home"
           B=target/debug/boca
           $B info
-          for t in caddy "php 8.4" composer "node 22" postgres mailpit; do $B install $t; done
+          for t in caddy "php 8.4" composer "node 22" bun postgres mailpit; do $B install $t; done
           $B list
       - name: Serve a Laravel-style site over HTTPS
         run: |
@@ -80,6 +80,7 @@ jobs:
           echo "$out"
           [[ "$out" == "shop on 8.4"*" pgsql" ]]
           (cd "$RUNNER_TEMP/sites/shop" && $B shims >/dev/null && "$BOCASERV_HOME/bin/php" -r 'echo PHP_VERSION, PHP_EOL;')
+          "$BOCASERV_HOME/bin/bun" --version
           $B stop
       - name: Databases and mail
         run: |
