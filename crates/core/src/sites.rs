@@ -24,6 +24,7 @@ pub struct Config {
     pub mailpit_smtp_port: u16,
     pub mailpit_http_port: u16,
     pub meilisearch_port: u16,
+    pub typesense_port: u16,
     /// Every subfolder of a parked folder is a site.
     pub parked: Vec<PathBuf>,
     /// name -> folder
@@ -46,6 +47,7 @@ impl Default for Config {
             mailpit_smtp_port: 1025,
             mailpit_http_port: 8025,
             meilisearch_port: 7700,
+            typesense_port: 8108,
             parked: vec![],
             links: BTreeMap::new(),
             proxies: BTreeMap::new(),
@@ -395,6 +397,9 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .parse()
                 .context("mailpit-smtp-port must be a number")?
         }
+        "typesense-port" => {
+            cfg.typesense_port = value.parse().context("typesense-port must be a number")?
+        }
         "meilisearch-port" => {
             cfg.meilisearch_port = value.parse().context("meilisearch-port must be a number")?
         }
@@ -404,7 +409,7 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .context("mailpit-http-port must be a number")?
         }
         _ => bail!(
-            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port)"
+            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port)"
         ),
     }
     save(&cfg)?;

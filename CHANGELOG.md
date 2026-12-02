@@ -20,6 +20,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Typesense: one-click install (official builds, macOS and Linux) and start, for Laravel Scout; the local API key is `bocaserv` (port 8108).
 - Meilisearch: one-click install (official binaries) and start, for Laravel Scout; its dashboard opens from the Dashboard card (`boca install meilisearch`, port 7700).
 
 - Node.js projects: BocaServ runs `npm run dev` (or `start`) with the project's Node version on its own port and serves it at https://<name>.test; it starts and stops with your sites.

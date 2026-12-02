@@ -28,10 +28,11 @@ pub enum Tool {
     Heidisql,
     Bun,
     Meilisearch,
+    Typesense,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -43,6 +44,7 @@ impl Tool {
         Tool::Heidisql,
         Tool::Bun,
         Tool::Meilisearch,
+        Tool::Typesense,
     ];
 
     pub fn name(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Tool {
             Tool::Heidisql => "heidisql",
             Tool::Bun => "bun",
             Tool::Meilisearch => "meilisearch",
+            Tool::Typesense => "typesense",
         }
     }
 
@@ -75,6 +78,7 @@ impl Tool {
             Tool::Heidisql => "HeidiSQL",
             Tool::Bun => "Bun",
             Tool::Meilisearch => "Meilisearch",
+            Tool::Typesense => "Typesense",
         }
     }
 }
@@ -135,6 +139,10 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
         Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
         Tool::Bun => gh_tags("oven-sh/bun", "bun-v", 2)?,
         Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
+        Tool::Typesense => {
+            os_arch(tool)?;
+            gh_tags("typesense/typesense", "v", 1)?
+        }
         // Only the version on the download page: that page is where its checksums are published.
         Tool::Heidisql if platform().os == Os::Windows => {
             let page = get_text("https://www.heidisql.com/download.php")?;
@@ -716,6 +724,7 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Mailpit => ("windows", if arm { "arm64" } else { "amd64" }),
             Tool::Bun => ("windows", if arm { "aarch64" } else { "x64" }),
             Tool::Meilisearch => ("windows", "amd64"),
+            Tool::Typesense => bail!("Typesense publishes no Windows build"),
             Tool::Postgres => ("pc-windows-msvc", if arm { "aarch64" } else { "x86_64" }),
             Tool::Mysql => ("winx64", "x64"),
             Tool::Heidisql => ("win64", "x64"),
@@ -751,6 +760,10 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             }
             ("macos", "arm64")
         }
+        Tool::Typesense => (
+            if mac { "darwin" } else { "linux" },
+            if arm { "arm64" } else { "amd64" },
+        ),
         Tool::Meilisearch => (
             if mac { "macos" } else { "linux" },
             match (mac, arm) {
@@ -987,6 +1000,14 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 unpack: Unpack::MacZip,
             }]
         }
+        // shortcut: Typesense publishes no checksum outside the archive; HTTPS from dl.typesense.org only.
+        Tool::Typesense => vec![Artifact {
+            url: format!(
+                "https://dl.typesense.org/releases/{version}/typesense-server-{version}-{os}-{arch}.tar.gz"
+            ),
+            checksum: Checksum::None,
+            unpack: Unpack::TarGz { strip: 0 },
+        }],
         // One binary per system. GitHub records its sha256; when the API limit is used up we fall back to HTTPS only.
         Tool::Meilisearch => {
             let ext = if os == "windows" { ".exe" } else { "" };

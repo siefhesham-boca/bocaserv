@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch";
+export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense";
 export const LANGUAGES: Tool[] = ["php", "node", "bun", "composer"];
-export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch"];
+export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch", "typesense"];
 export const TOOL_NAMES: Record<Tool, string> = {
   php: "PHP",
   node: "Node.js",
@@ -15,6 +15,7 @@ export const TOOL_NAMES: Record<Tool, string> = {
   heidisql: "HeidiSQL",
   bun: "Bun",
   meilisearch: "Meilisearch",
+  typesense: "Typesense",
 };
 
 export type Fix =
@@ -101,4 +102,5 @@ export const IDENTITY: Record<Tool | "web", { mark: string; color: string }> = {
   heidisql: { mark: "He", color: "#5a6b7f" },
   bun: { mark: "Bu", color: "#8a6d4f" },
   meilisearch: { mark: "Me", color: "#c2417a" },
+  typesense: { mark: "Ty", color: "#3f6fd1" },
 };

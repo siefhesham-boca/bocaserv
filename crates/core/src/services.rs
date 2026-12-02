@@ -14,12 +14,16 @@ use crate::sites::{self, pid_alive, run_dir};
 use crate::tools::Tool;
 use crate::{paths, versions};
 
-pub const SERVICES: [Tool; 5] = [
+/// The API key the local Typesense runs with.
+pub const TYPESENSE_KEY: &str = "bocaserv";
+
+pub const SERVICES: [Tool; 6] = [
     Tool::Mysql,
     Tool::Postgres,
     Tool::Redis,
     Tool::Mailpit,
     Tool::Meilisearch,
+    Tool::Typesense,
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,6 +44,7 @@ pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
         Tool::Redis => cfg.redis_port,
         Tool::Mailpit => cfg.mailpit_smtp_port,
         Tool::Meilisearch => cfg.meilisearch_port,
+        Tool::Typesense => cfg.typesense_port,
         _ => 0,
     }
 }
@@ -63,7 +68,7 @@ fn data_dir(tool: Tool, version: &str) -> PathBuf {
 pub(crate) fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
     let dir = paths::tool_dir(tool.name()).join(version);
     match tool {
-        Tool::Mailpit | Tool::Meilisearch => dir.join(crate::proc::exe(name)),
+        Tool::Mailpit | Tool::Meilisearch | Tool::Typesense => dir.join(crate::proc::exe(name)),
         // The Windows Redis zip is flat.
         Tool::Redis if cfg!(windows) => dir.join(crate::proc::exe(name)),
         _ => dir.join("bin").join(crate::proc::exe(name)),
@@ -216,6 +221,21 @@ pub fn start(tool: Tool) -> Result<()> {
                 "starting Redis",
             )?;
             wait_for(&pid)?;
+        }
+        Tool::Typesense => {
+            fs::create_dir_all(&data)?;
+            // Typesense needs an API key; locally it is the fixed "bocaserv" (shown on its Dashboard card).
+            let child = Command::new(bin(tool, &v, "typesense-server"))
+                .arg("--data-dir")
+                .arg(&data)
+                .args(["--api-key", TYPESENSE_KEY, "--api-address", "127.0.0.1"])
+                .args(["--api-port", &port.to_string(), "--enable-cors"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .context("starting Typesense")?;
+            fs::write(&pid, child.id().to_string())?;
         }
         Tool::Meilisearch => {
             fs::create_dir_all(&data)?;

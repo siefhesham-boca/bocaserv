@@ -11,6 +11,7 @@ const ABOUT: Partial<Record<Tool, string[]>> = {
   redis: ["For cache, sessions and queues"],
   mailpit: ["Catches every email your apps send"],
   meilisearch: ["Search for Laravel Scout", "No master key (development)"],
+  typesense: ["Search for Laravel Scout", "API key: bocaserv"],
 };
 
 export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey) => void }) {
