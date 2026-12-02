@@ -3,20 +3,20 @@ import { listen } from "@tauri-apps/api/event";
 import logo from "./logo.svg";
 import { api } from "./api";
 import { BoxIcon, GearIcon, GlobeIcon, GridIcon, PulseIcon, QueueIcon, RackIcon } from "./icons";
-import Dashboard from "./pages/Dashboard";
+import Overview from "./pages/Overview";
 import Sites from "./pages/Sites";
-import Marketplace from "./pages/Marketplace";
+import Services from "./pages/Services";
 import Versions from "./pages/Versions";
 import Settings from "./pages/Settings";
 import About from "./pages/About";
 import Monitor from "./pages/Monitor";
 import Queues from "./pages/Queues";
 
-export type PageKey = "dashboard" | "sites" | "marketplace" | "versions" | "queues" | "monitor" | "settings" | "about";
+export type PageKey = "overview" | "services" | "sites" | "versions" | "queues" | "monitor" | "settings" | "about";
 const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
-  { key: "dashboard", label: "Dashboard", icon: <RackIcon /> },
+  { key: "overview", label: "Overview", icon: <GridIcon /> },
+  { key: "services", label: "Services", icon: <RackIcon /> },
   { key: "sites", label: "Sites", icon: <GlobeIcon /> },
-  { key: "marketplace", label: "Marketplace", icon: <GridIcon /> },
   { key: "versions", label: "PHP & Node", icon: <BoxIcon /> },
   { key: "queues", label: "Queues", icon: <QueueIcon /> },
   { key: "monitor", label: "Monitor", icon: <PulseIcon /> },
@@ -24,7 +24,7 @@ const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
 ];
 
 function App() {
-  const [page, setPage] = useState<PageKey>("dashboard");
+  const [page, setPage] = useState<PageKey>("overview");
   // Bumped when something changes outside the window (menu-bar Start/Stop everything) so pages reload.
   const [tick, setTick] = useState(0);
   const [sites, setSites] = useState<number | null>(null);
@@ -69,16 +69,15 @@ function App() {
           </button>
         ))}
         <div className="foot">
-          <span className="muted">Closing the window keeps BocaServ running in the menu bar (system tray on Windows and Linux).</span>
-          <button className="link" onClick={() => setPage("about")}>
+          <button className="link quiet" onClick={() => setPage("about")}>
             About BocaServ
           </button>
         </div>
       </nav>
       <main>
-        {page === "dashboard" && <Dashboard tick={tick} go={setPage} />}
+        {page === "overview" && <Overview tick={tick} go={setPage} />}
+        {page === "services" && <Services tick={tick} go={setPage} />}
         {page === "sites" && <Sites tick={tick} />}
-        {page === "marketplace" && <Marketplace tick={tick} />}
         {page === "versions" && <Versions />}
         {page === "queues" && <Queues key={tick} />}
         {page === "monitor" && <Monitor />}

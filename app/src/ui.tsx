@@ -96,9 +96,9 @@ export function Toast({ action }: { action: Action }) {
   return null;
 }
 
-export function Tile({ text, color, small }: { text: string; color: string; small?: boolean }) {
+export function Tile({ text, small }: { text: string; small?: boolean }) {
   return (
-    <span className={`tile${small ? " sm" : ""}`} style={{ background: color }} aria-hidden>
+    <span className={`tile${small ? " sm" : ""}`} aria-hidden>
       {text}
     </span>
   );

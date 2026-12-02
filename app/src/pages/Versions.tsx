@@ -61,7 +61,7 @@ export default function Versions() {
         )}
         {[...versions].reverse().map((v, i) => (
           <div className="list-row" key={v}>
-            <Tile text={IDENTITY[tab].mark} color={IDENTITY[tab].color} small />
+            <Tile text={IDENTITY[tab].mark} small />
             <div className="grow">
               <div className="title">
                 {name} {v}

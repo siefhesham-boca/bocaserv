@@ -465,6 +465,8 @@ pub fn run() {
             config_set,
             data_dir,
             start_all,
+            open_main,
+            quit,
             stop_all,
         ])
         .setup(|app| {
@@ -483,11 +485,16 @@ pub fn run() {
             Ok(())
         })
         // Closing the window keeps BocaServ in the menu bar, like other local-server apps; Quit is in the tray menu.
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            // The services panel closes when you click elsewhere, like a menu.
+            tauri::WindowEvent::Focused(false) if window.label() == "tray" => {
+                let _ = window.hide();
+            }
+            _ => {}
         })
         .run(tauri::generate_context!())
         .expect("error while running BocaServ");
@@ -519,171 +526,120 @@ async fn stop_all() -> Res<()> {
     blocking(stop_everything).await
 }
 
-/// The tray menu from live state: the web server and each installed service with its status and
-/// Start / Stop / Restart, then start/stop everything and quit.
-fn tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
-
-    let item = |id: String, label: &str, enabled: bool| {
-        MenuItemBuilder::with_id(id, label)
-            .enabled(enabled)
-            .build(app)
-    };
-    let controls = |key: &str, title: String, running: bool| {
-        SubmenuBuilder::new(app, title)
-            .item(&item(format!("{key}:start"), "Start", !running)?)
-            .item(&item(format!("{key}:stop"), "Stop", running)?)
-            .item(&item(format!("{key}:restart"), "Restart", running)?)
-            .build()
-    };
-    let dot = |running: bool| if running { "●" } else { "○" };
-    let web = sites::is_running();
-    let mut menu = MenuBuilder::new(app)
-        .item(&MenuItemBuilder::with_id("open", "Open BocaServ").build(app)?)
-        .item(&PredefinedMenuItem::separator(app)?)
-        .item(&controls(
-            "web",
-            format!(
-                "{} Web server — {}",
-                dot(web),
-                if web { "Running" } else { "Stopped" }
-            ),
-            web,
-        )?);
-    for s in services::status().unwrap_or_default() {
-        let Some(v) = &s.version else { continue };
-        let state = if s.running {
-            format!("Running on {}", s.port)
-        } else {
-            "Stopped".into()
-        };
-        menu = menu.item(&controls(
-            &format!("svc:{}", s.tool.name()),
-            format!("{} {} {v} — {state}", dot(s.running), s.tool.label()),
-            s.running,
-        )?);
-    }
-    menu.item(&PredefinedMenuItem::separator(app)?)
-        .item(&MenuItemBuilder::with_id("start", "Start everything").build(app)?)
-        .item(&MenuItemBuilder::with_id("stop", "Stop everything").build(app)?)
-        .item(&PredefinedMenuItem::separator(app)?)
-        .item(&MenuItemBuilder::with_id("quit", "Quit BocaServ").build(app)?)
-        .build()
-}
-
-/// What the tray menu shows; it is rebuilt only when this changes.
-fn tray_state() -> Vec<(String, bool)> {
-    let mut v = vec![("web".to_string(), sites::is_running())];
-    for s in services::status().unwrap_or_default() {
-        v.push((format!("{}{:?}", s.tool.name(), s.version), s.running));
-    }
-    v
-}
-
-fn refresh_tray(app: &tauri::AppHandle) {
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), tray_menu(app)) {
-        let _ = tray.set_menu(Some(menu));
-    }
-}
-
-/// Run a tray action off the main thread, then refresh the menu and tell the window.
+/// Run a tray action off the main thread, then tell the windows (they refresh and show errors).
 fn tray_run(app: &tauri::AppHandle, f: impl FnOnce() -> anyhow::Result<()> + Send + 'static) {
     use tauri::Emitter;
     let app = app.clone();
     std::thread::spawn(move || {
         let result = f();
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || refresh_tray(&handle));
-        // The window refreshes on this event; errors are shown there.
         let _ = app.emit("state-changed", result.err().map(|e| format!("{e:#}")));
     });
 }
 
-/// Menu-bar icon: open the window, each service with Start/Stop/Restart, start/stop everything, quit.
-fn tray(app: &tauri::App) -> tauri::Result<()> {
+fn show_main(app: &tauri::AppHandle) {
     use tauri::Manager;
-    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    if let Some(w) = app.get_webview_window("tray") {
+        let _ = w.hide();
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
 
-    let show = |app: &tauri::AppHandle| {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
+#[tauri::command]
+fn open_main(app: tauri::AppHandle) {
+    show_main(&app);
+}
+
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// Show the services panel under the menu-bar icon, or hide it if it is open.
+fn toggle_panel(app: &tauri::AppHandle, icon: tauri::Rect) {
+    use tauri::{Manager, PhysicalPosition};
+    let Some(w) = app.get_webview_window("tray") else {
+        return;
     };
-    let menu = tray_menu(app.handle())?;
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let (pos, size) = (
+        icon.position.to_physical::<f64>(scale),
+        icon.size.to_physical::<f64>(scale),
+    );
+    let width = w.outer_size().map(|s| s.width as f64).unwrap_or(360.0 * scale);
+    // Centered under the icon; on Windows/Linux the taskbar is usually at the bottom, so open above it there.
+    let y = if cfg!(target_os = "macos") || pos.y < 200.0 {
+        pos.y + size.height + 6.0 * scale
+    } else {
+        pos.y - w.outer_size().map(|s| s.height as f64).unwrap_or(0.0) - 6.0 * scale
+    };
+    let x = (pos.x + size.width / 2.0 - width / 2.0).max(8.0 * scale);
+    let _ = w.set_position(PhysicalPosition::new(x, y));
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+/// Menu-bar icon: a click opens the services panel (status and Start / Stop / Restart for each, like Herd);
+/// right-click opens a short menu.
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))
+        .title("BocaServ")
+        .inner_size(360.0, 540.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .build()?;
+
+    let menu = MenuBuilder::new(app)
+        .items(&[
+            &MenuItemBuilder::with_id("open", "Open BocaServ").build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id("start", "Start everything").build(app)?,
+            &MenuItemBuilder::with_id("stop", "Stop everything").build(app)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItemBuilder::with_id("quit", "Quit BocaServ").build(app)?,
+        ])
+        .build()?;
     let mut builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
         .tooltip("BocaServ")
-        .on_menu_event(move |app, event| {
-            let id = event.id().as_ref().to_string();
-            match id.split(':').collect::<Vec<_>>()[..] {
-                ["open"] => show(app),
-                ["start"] => tray_run(app, start_everything),
-                ["stop"] => tray_run(app, stop_everything),
-                ["quit"] => app.exit(0),
-                ["web", action] => {
-                    let action = action.to_string();
-                    tray_run(app, move || {
-                        if action != "start" {
-                            sites::stop()?;
-                        }
-                        if action != "stop" {
-                            sites::start()?;
-                        }
-                        Ok(())
-                    })
-                }
-                ["svc", tool, action] => {
-                    let (Ok(tool), action) = (tool.parse::<Tool>(), action.to_string()) else {
-                        return;
-                    };
-                    tray_run(app, move || {
-                        if action != "start" {
-                            services::stop(tool)?;
-                        }
-                        if action != "stop" {
-                            services::start(tool)?;
-                        }
-                        Ok(())
-                    })
-                }
-                _ => {}
-            }
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "open" => show_main(app),
+            "start" => tray_run(app, start_everything),
+            "stop" => tray_run(app, stop_everything),
+            "quit" => app.exit(0),
+            _ => {}
         })
         .on_tray_icon_event(move |tray, event| {
-            if let TrayIconEvent::DoubleClick {
+            if let TrayIconEvent::Click {
                 button: MouseButton::Left,
-                ..
-            }
-            | TrayIconEvent::Click {
-                button: MouseButton::Right,
                 button_state: MouseButtonState::Up,
+                rect,
                 ..
             } = event
             {
-                show(tray.app_handle());
+                toggle_panel(tray.app_handle(), rect);
             }
         });
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
-    // Services also change from the window, the CLI or on their own: follow them.
-    let handle = app.handle().clone();
-    std::thread::spawn(move || {
-        let mut last = tray_state();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(3));
-            let now = tray_state();
-            if now != last {
-                last = now;
-                let h = handle.clone();
-                let _ = handle.run_on_main_thread(move || refresh_tray(&h));
-            }
-        }
-    });
     Ok(())
 }
 

@@ -29,6 +29,8 @@ export default function Settings() {
   const dirty = cfg != null && FIELDS.some((f) => form[f.key] !== String(cfg[f.field]));
   const missing = checks?.filter((c) => !c.ok && c.required).length ?? 0;
   const fixable = checks?.some((c) => !c.ok && c.fix && c.fix.kind !== "manual");
+  const [allChecks, setAllChecks] = useState(false);
+  const shown = checks?.filter((c) => allChecks || !c.ok);
 
   return (
     <Page title="Settings">
@@ -38,16 +40,19 @@ export default function Settings() {
             <h2>System health</h2>
             <p className="muted">{missing === 0 ? "Everything BocaServ needs is in place." : `${missing} item${missing > 1 ? "s" : ""} to fix.`}</p>
           </div>
+          {fixable && (
           <button
             className="btn primary"
-            disabled={!fixable || !!action.busy}
+            disabled={!!action.busy}
             onClick={() => action.run("fix", "Fixing… your system may ask for your password once", async () => (setLog(await api.doctorFix()), reloadChecks()))}
           >
             Fix all
           </button>
+          )}
         </div>
+        {shown && shown.length > 0 && (
         <div className="list">
-          {checks?.map((c) => (
+          {shown.map((c) => (
             <div className="list-row" key={c.name}>
               <span className={`check ${c.ok ? "ok" : c.required ? "bad" : "warn"}`} aria-label={c.ok ? "OK" : "Needs attention"}>
                 {c.ok ? "✓" : "!"}
@@ -59,6 +64,10 @@ export default function Settings() {
             </div>
           ))}
         </div>
+        )}
+        <button className="btn ghost sm" style={{ marginTop: 8 }} onClick={() => setAllChecks(!allChecks)}>
+          {allChecks ? "Hide checks" : `Show all ${checks?.length ?? ""} checks`}
+        </button>
         {log.length > 0 && <pre className="list mono" style={{ padding: 16, marginTop: 12, whiteSpace: "pre-wrap" }}>{log.join("\n")}</pre>}
       </section>
 

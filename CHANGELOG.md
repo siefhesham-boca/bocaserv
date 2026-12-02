@@ -22,6 +22,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - The Dashboard refreshes when you come back to the window and every 15 seconds, so tools installed from the terminal and services that stop on their own show up.
 
 ### Updates
+- New look: calm graphite colours with one blue accent for the main action and green only for what is running. Services are compact rows grouped by kind (Web, Databases, Cache and queues, Search, Storage, Mail) with version, port and Start or Stop, instead of a wall of cards. Overview replaces the Dashboard (is the stack up, what is stopped, your sites), and Services replaces the Marketplace: "Add service" opens the catalog with search. Settings shows only health checks that need attention.
 - Projects: when you add a project you can pick its type (Automatic, Laravel, PHP, Static or Node.js); Automatic detects it as before, now including Node.js. `boca link --type node`.
 - Installing MySQL, PostgreSQL, Redis or Mailpit also starts it: one click and it is running.
 - MySQL installs in one click like every other tool: BocaServ downloads it from MySQL's own download server (cdn.mysql.com) and checks the MD5 published next to it. Only versions still published there are offered.
@@ -29,7 +30,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ### New
 - Queues: a page with every Laravel project's workers, waiting jobs per queue and failed jobs (job, error, time), refreshed every 10 seconds. Retry or delete one failed job or all of them, and clear a queue. It reads the queue through Laravel itself, so database, Redis, SQS and Horizon queues all work. CLI: `boca queue shop`, `boca queue shop retry <id|all>`, `forget <id|all>`, `clear <queue>`.
-- Menu bar, like Herd: the web server and every installed service with its status (running and on which port, or stopped) and Start / Stop / Restart. It follows changes made in the window or the terminal.
+- Menu bar, like Herd: clicking the icon opens a panel with the web server and every installed service, its version and port, a status light, and Start, Stop and Restart; Start all / Stop all at the top. Right-click keeps a short menu.
 - Monitor: CPU, memory, disk and network; what each BocaServ service uses; every process, busiest first, with End process; and Claude Code and Codex on this computer (signed in, plan, tokens of the last 24 hours, from their own local files). CLI: `boca monitor`.
 - PHP settings per version: memory limit, max upload and post size, execution and input time, input vars, files per upload, display errors and timezone (PHP & Node → Settings, or `boca php settings upload_max_filesize=200M --php 8.4`). Sites pick them up at once. The default PHP and Node version is shown on the page, with "Make default" on the others.
 - Database admin in the Marketplace: Adminer (MySQL, MariaDB, PostgreSQL, SQLite) at https://adminer.test and phpMyAdmin (MySQL, MariaDB) at https://phpmyadmin.test, one click each, checksum-checked, set up for BocaServ's local databases (root, no password). If one of your sites already has that name, it gets `<name>-boca.test`.

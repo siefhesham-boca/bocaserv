@@ -57,7 +57,7 @@ export function ServiceModal({ tool, status, action, onClose, onChanged }: { too
       }
     >
       <div className="row">
-        <Tile text={IDENTITY[tool].mark} color={IDENTITY[tool].color} />
+        <Tile text={IDENTITY[tool].mark} />
         <div className="grow">
           <div className="title">{status?.version ? `${name} ${status.version}` : `${name} is not installed`}</div>
           <div className="sub">

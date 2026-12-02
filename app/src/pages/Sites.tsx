@@ -5,9 +5,6 @@ import { api, EnvChange, Site, Tool, Worker } from "../api";
 import { Menu, Modal, Page, StatusPill, Tile, Toast, useAction, useLoad } from "../ui";
 
 const describe = (changes: EnvChange[]) => changes.map((c) => `${c.key}: ${c.old ?? "(not set)"} → ${c.new}`).join("\n");
-// A stable color per site name, from a small palette that works in light and dark.
-const PALETTE = ["#e8562f", "#6e71b8", "#0f7a93", "#3e9a4a", "#b45f9e", "#c2861a", "#3b6ba5"];
-const colorOf = (name: string) => PALETTE[[...name].reduce((h, c) => h + c.charCodeAt(0), 0) % PALETTE.length];
 
 export default function Sites({ tick }: { tick: number }) {
   const { data: sites, reload } = useLoad(api.sitesList, [tick]);
@@ -58,7 +55,7 @@ export default function Sites({ tick }: { tick: number }) {
   return (
     <Page
       title="Sites"
-      subtitle={running ? "Every site is live over HTTPS, on its own PHP version." : "The web server is off. Start it from the Dashboard to open your sites."}
+      subtitle={running ? "Every site is live over HTTPS, on its own PHP version." : "The web server is off. Start it from Services to open your sites."}
       actions={
         <>
           <button className="btn lg" onClick={() => setCreating(true)} disabled={!!action.busy}>
@@ -88,7 +85,7 @@ export default function Sites({ tick }: { tick: number }) {
         )}
         {sites?.map((s) => (
           <div className="list-row" key={s.name}>
-            <Tile text={s.name.slice(0, 2).toUpperCase()} color={colorOf(s.name)} small />
+            <Tile text={s.name.slice(0, 2).toUpperCase()} small />
             <div className="grow">
               <div className="title">{s.url.replace("https://", "")}</div>
               <div className="sub" title={s.driver === "proxy" ? s.proxy ?? "" : s.path}>
@@ -121,7 +118,7 @@ export default function Sites({ tick }: { tick: number }) {
                 </select>
               </>
             )}
-            <button className="btn primary sm" disabled={!running} onClick={() => openUrl(s.url)}>
+            <button className="btn ghost sm" disabled={!running} onClick={() => openUrl(s.url)}>
               Open
             </button>
             <Menu
