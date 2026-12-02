@@ -100,6 +100,7 @@ fn wanted_in(tool: Tool, dir: &Path) -> Result<Option<(String, PathBuf)>> {
     let plain: &[&str] = match tool {
         Tool::Php => &[".php-version"],
         Tool::Node => &[".nvmrc", ".node-version"],
+        Tool::Bun => &[".bun-version"],
         _ => &[],
     };
     for name in plain {
@@ -114,6 +115,7 @@ fn wanted_in(tool: Tool, dir: &Path) -> Result<Option<(String, PathBuf)>> {
     let (json, pointer) = match tool {
         Tool::Php => ("composer.json", "/require/php"),
         Tool::Node => ("package.json", "/engines/node"),
+        Tool::Bun => ("package.json", "/engines/bun"),
         _ => return Ok(None),
     };
     let file = dir.join(json);

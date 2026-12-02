@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail};
 use crate::tools::Tool;
 use crate::{paths, versions};
 
-pub const NAMES: [&str; 5] = ["php", "composer", "node", "npm", "npx"];
+pub const NAMES: [&str; 7] = ["php", "composer", "node", "npm", "npx", "bun", "bunx"];
 
 pub fn bin_dir() -> PathBuf {
     paths::home().join("bin")
@@ -46,6 +46,7 @@ pub fn ensure_if_needed(boca_exe: &Path) -> Result<Vec<String>> {
         crate::tools::Tool::Php,
         crate::tools::Tool::Node,
         crate::tools::Tool::Composer,
+        crate::tools::Tool::Bun,
     ]
     .iter()
     .any(|t| crate::tools::installed(*t).is_ok_and(|v| !v.is_empty()));
@@ -148,13 +149,20 @@ pub fn target(name: &str, cwd: &Path) -> Result<(PathBuf, Vec<OsString>, PathBuf
         "node" => (Tool::Node, "bin/node"),
         "npm" => (Tool::Node, "bin/npm"),
         "npx" => (Tool::Node, "bin/npx"),
+        "bun" | "bunx" => (Tool::Bun, "bun"),
         _ => bail!("not a shim: {name}"),
     };
     let v = versions::resolve(tool, cwd)?;
     let dir = paths::tool_dir(tool.name()).join(&v.version);
     let mut args = Vec::new();
     // Windows layouts: php.exe and node.exe at the top; npm/npx are .cmd wrappers, so run their JS with node.
-    let program = if cfg!(windows) {
+    // bunx is `bun x`.
+    if name == "bunx" {
+        args.push("x".into());
+    }
+    let program = if tool == Tool::Bun {
+        dir.join(crate::proc::exe("bun"))
+    } else if cfg!(windows) {
         if tool == Tool::Node && name != "node" {
             args.push(
                 dir.join(format!("node_modules/npm/bin/{name}-cli.js"))
