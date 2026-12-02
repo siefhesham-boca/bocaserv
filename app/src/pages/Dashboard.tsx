@@ -12,6 +12,7 @@ const ABOUT: Partial<Record<Tool, string[]>> = {
   mailpit: ["Catches every email your apps send"],
   meilisearch: ["Search for Laravel Scout", "No master key (development)"],
   typesense: ["Search for Laravel Scout", "API key: bocaserv"],
+  mongodb: ["Document database", "No sign-in (development)"],
 };
 
 export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey) => void }) {

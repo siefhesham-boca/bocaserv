@@ -29,10 +29,11 @@ pub enum Tool {
     Bun,
     Meilisearch,
     Typesense,
+    Mongodb,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 12] = [
+    pub const ALL: [Tool; 13] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -45,6 +46,7 @@ impl Tool {
         Tool::Bun,
         Tool::Meilisearch,
         Tool::Typesense,
+        Tool::Mongodb,
     ];
 
     pub fn name(self) -> &'static str {
@@ -61,6 +63,7 @@ impl Tool {
             Tool::Bun => "bun",
             Tool::Meilisearch => "meilisearch",
             Tool::Typesense => "typesense",
+            Tool::Mongodb => "mongodb",
         }
     }
 
@@ -79,6 +82,7 @@ impl Tool {
             Tool::Bun => "Bun",
             Tool::Meilisearch => "Meilisearch",
             Tool::Typesense => "Typesense",
+            Tool::Mongodb => "MongoDB",
         }
     }
 }
@@ -139,6 +143,7 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
         Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
         Tool::Bun => gh_tags("oven-sh/bun", "bun-v", 2)?,
         Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
+        Tool::Mongodb => mongodb_versions()?,
         Tool::Typesense => {
             os_arch(tool)?;
             gh_tags("typesense/typesense", "v", 1)?
@@ -403,6 +408,104 @@ fn unzip_mac(archive: &Path, dest: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// MongoDB's official list of every release and download, with sha256s.
+const MONGODB_JSON: &str = "https://downloads.mongodb.org/full.json";
+
+/// Build targets to look for, best first. Linux builds are per distribution: this one (from /etc/os-release),
+/// then older builds of the same family, then Ubuntu 22.04 (a common glibc baseline) for others.
+fn mongodb_targets() -> Vec<String> {
+    match platform().os {
+        Os::Macos => vec!["macos".into()],
+        Os::Windows => vec!["windows".into()],
+        Os::Linux => {
+            let release = fs::read_to_string("/etc/os-release").unwrap_or_default();
+            let get = |k: &str| {
+                release
+                    .lines()
+                    .find_map(|l| l.strip_prefix(&format!("{k}=")))
+                    .map(|v| v.trim_matches('"').to_string())
+                    .unwrap_or_default()
+            };
+            let (id, version) = (get("ID"), get("VERSION_ID"));
+            let major = version.split('.').next().unwrap_or_default().to_string();
+            let mut out = match id.as_str() {
+                "ubuntu" => vec![
+                    format!("ubuntu{}", version.replace('.', "")),
+                    "ubuntu2404".into(),
+                ],
+                "debian" => vec![format!("debian{major}"), "debian12".into()],
+                "rhel" | "rocky" | "almalinux" | "centos" | "ol" => vec![format!("rhel{major}")],
+                "amzn" => vec!["amazon2023".into()],
+                _ => vec![],
+            };
+            out.push("ubuntu2204".into());
+            out
+        }
+    }
+}
+
+/// (url, sha256) of the community server build of one release entry for this OS/CPU.
+fn mongodb_pick(release: &serde_json::Value) -> Option<(String, String)> {
+    let (_, arch) = os_arch(Tool::Mongodb).ok()?;
+    let downloads = release["downloads"].as_array()?;
+    mongodb_targets().iter().find_map(|t| {
+        downloads.iter().find_map(|d| {
+            let target = d["target"].as_str()?;
+            // "rhel9" matches the "rhel93" builds.
+            let ok = (target == t || target.starts_with(t.as_str()))
+                && d["arch"] == arch
+                && matches!(d["edition"].as_str(), Some("targeted" | "base"));
+            ok.then(|| {
+                Some((
+                    d["archive"]["url"].as_str()?.to_string(),
+                    d["archive"]["sha256"].as_str()?.to_lowercase(),
+                ))
+            })?
+        })
+    })
+}
+
+/// The newest production release of each MongoDB series that has a build for this system.
+fn mongodb_versions() -> Result<Vec<String>> {
+    let json: serde_json::Value = get_json(MONGODB_JSON)?;
+    let mut newest: std::collections::BTreeMap<String, String> = Default::default();
+    for r in json["versions"].as_array().into_iter().flatten() {
+        let Some(v) = r["version"].as_str() else {
+            continue;
+        };
+        if r["production_release"] != true || !is_stable(v) || mongodb_pick(r).is_none() {
+            continue;
+        }
+        let series = v.split('.').take(2).collect::<Vec<_>>().join(".");
+        let e = newest.entry(series).or_default();
+        if version_key(v) > version_key(e) {
+            *e = v.to_string();
+        }
+    }
+    Ok(newest.into_values().collect())
+}
+
+fn mongodb_artifacts(version: &str) -> Result<Vec<Artifact>> {
+    let json: serde_json::Value = get_json(MONGODB_JSON)?;
+    let (url, sha) = json["versions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["version"] == version)
+        .and_then(mongodb_pick)
+        .ok_or_else(|| anyhow!("no MongoDB {version} build for this system"))?;
+    let unpack = if url.ends_with(".zip") {
+        Unpack::Zip { strip: 1 }
+    } else {
+        Unpack::TarGz { strip: 1 }
+    };
+    Ok(vec![Artifact {
+        url,
+        checksum: Checksum::Sha256(sha),
+        unpack,
+    }])
 }
 
 /// The CDN folder for MySQL `version`'s series.
@@ -725,6 +828,7 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Bun => ("windows", if arm { "aarch64" } else { "x64" }),
             Tool::Meilisearch => ("windows", "amd64"),
             Tool::Typesense => bail!("Typesense publishes no Windows build"),
+            Tool::Mongodb => ("windows", "x86_64"),
             Tool::Postgres => ("pc-windows-msvc", if arm { "aarch64" } else { "x86_64" }),
             Tool::Mysql => ("winx64", "x64"),
             Tool::Heidisql => ("win64", "x64"),
@@ -760,6 +864,14 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             }
             ("macos", "arm64")
         }
+        Tool::Mongodb => (
+            if mac { "macos" } else { "linux" },
+            match (mac, arm) {
+                (true, true) => "arm64",
+                (false, true) => "aarch64",
+                _ => "x86_64",
+            },
+        ),
         Tool::Typesense => (
             if mac { "darwin" } else { "linux" },
             if arm { "arm64" } else { "amd64" },
@@ -1000,6 +1112,7 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 unpack: Unpack::MacZip,
             }]
         }
+        Tool::Mongodb => mongodb_artifacts(version)?,
         // shortcut: Typesense publishes no checksum outside the archive; HTTPS from dl.typesense.org only.
         Tool::Typesense => vec![Artifact {
             url: format!(
@@ -1193,6 +1306,9 @@ pub(crate) fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T> {
         .call()
         .with_context(|| format!("GET {url}"))?
         .body_mut()
+        .with_config()
+        // Release lists can be large (MongoDB's is over 10 MB, ureq's default limit).
+        .limit(64 * 1024 * 1024)
         .read_json()
         .with_context(|| format!("reading {url}"))
 }

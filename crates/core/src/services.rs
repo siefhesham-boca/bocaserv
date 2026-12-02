@@ -17,13 +17,14 @@ use crate::{paths, versions};
 /// The API key the local Typesense runs with.
 pub const TYPESENSE_KEY: &str = "bocaserv";
 
-pub const SERVICES: [Tool; 6] = [
+pub const SERVICES: [Tool; 7] = [
     Tool::Mysql,
     Tool::Postgres,
     Tool::Redis,
     Tool::Mailpit,
     Tool::Meilisearch,
     Tool::Typesense,
+    Tool::Mongodb,
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,6 +46,7 @@ pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
         Tool::Mailpit => cfg.mailpit_smtp_port,
         Tool::Meilisearch => cfg.meilisearch_port,
         Tool::Typesense => cfg.typesense_port,
+        Tool::Mongodb => cfg.mongodb_port,
         _ => 0,
     }
 }
@@ -221,6 +223,19 @@ pub fn start(tool: Tool) -> Result<()> {
                 "starting Redis",
             )?;
             wait_for(&pid)?;
+        }
+        Tool::Mongodb => {
+            fs::create_dir_all(&data)?;
+            let child = Command::new(bin(tool, &v, "mongod"))
+                .arg("--dbpath")
+                .arg(&data)
+                .args(["--port", &port.to_string(), "--bind_ip", "127.0.0.1"])
+                .stdin(Stdio::null())
+                .stdout(fs::File::create(&log)?)
+                .stderr(Stdio::null())
+                .spawn()
+                .context("starting MongoDB")?;
+            fs::write(&pid, child.id().to_string())?;
         }
         Tool::Typesense => {
             fs::create_dir_all(&data)?;

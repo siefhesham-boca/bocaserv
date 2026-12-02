@@ -98,6 +98,9 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:17700/health && break; sleep 1; done
           [[ $(curl -s http://127.0.0.1:17700/health) == *available* ]]
           $B service stop meilisearch
+          $B install mongodb && $B config mongodb-port 27018 && $B service start mongodb
+          for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/27018) 2>/dev/null && break; sleep 1; done
+          (echo > /dev/tcp/127.0.0.1/27018) && $B service stop mongodb
           if [[ "$RUNNER_OS" != Windows ]]; then
             $B install typesense && $B config typesense-port 18108 && $B service start typesense
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18108/health && break; sleep 1; done
