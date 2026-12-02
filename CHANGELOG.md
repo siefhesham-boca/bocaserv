@@ -6,6 +6,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- **Linux and Windows:** OpenSearch would not start when the machine had an older Java set in JAVA_HOME ("OpenSearch requires Java 21"); it now always uses the Java it ships with.
 - `boca config minio-port <port>` (and the MinIO port setting) was rejected as an unknown setting.
 - **Linux:** MariaDB's first start failed when BocaServ's folder had a space in its path (its setup script breaks on spaces); it now runs through a short link without spaces.
 - **Windows:** Elasticsearch and OpenSearch were started through a hand-made `cmd /C`, which mangled paths with spaces; they now start from their .bat with proper quoting.
@@ -60,6 +61,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [0.2.0] - 2026-12-01
 
 ### Fixes
+- **Linux and Windows:** OpenSearch would not start when the machine had an older Java set in JAVA_HOME ("OpenSearch requires Java 21"); it now always uses the Java it ships with.
 - **Windows:** Settings said "macOS may ask for your password once", and the System check said BocaServ only supports macOS and Linux. Both now describe Windows correctly.
 - Texts that only described the Mac ("Show in Finder", the menu bar, the MySQL download hint) now fit every system.
 - **Windows:** the "Build tools" check showed Linux install advice; Windows needs no build tools, so it is no longer shown there.
@@ -82,6 +84,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [0.1.1] - 2026-12-01
 
 ### Fixes
+- **Linux and Windows:** OpenSearch would not start when the machine had an older Java set in JAVA_HOME ("OpenSearch requires Java 21"); it now always uses the Java it ships with.
 - **macOS:** trusting the HTTPS certificate failed with "no user interaction was possible". It is now trusted from your own session (macOS shows its password dialog).
 - **macOS:** the admin step is skipped when `/etc/resolver/test` is already set, so there's no extra password prompt.
 - **Windows:** sites didn't serve, because project folders were stored as `\\?\D:\…`. Paths in the web server config now use `/`.

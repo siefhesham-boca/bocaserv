@@ -382,6 +382,12 @@ pub fn start(tool: Tool) -> Result<()> {
             } else {
                 Command::new(base.join(name))
             };
+            // OpenSearch prefers JAVA_HOME over the Java it ships with, and refuses anything older than 21.
+            if tool == Tool::Opensearch
+                && let Some(jdk) = base.parent().map(|p| p.join("jdk")).filter(|j| j.is_dir())
+            {
+                cmd.env("OPENSEARCH_JAVA_HOME", jdk);
+            }
             let security = if tool == Tool::Elasticsearch {
                 "-Expack.security.enabled=false"
             } else {
