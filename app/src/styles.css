@@ -87,7 +87,10 @@ code, .mono { font: 12.5px ui-monospace, "SF Mono", Menlo, monospace; }
 
 main { overflow: auto; }
 .page { padding: 56px 40px 60px; max-width: 1100px; }
-.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 26px; }
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 26px; }
+/* The title and description keep a readable width; buttons drop to the next line when there is no room. */
+.page-head > div:first-child { flex: 1 1 320px; }
+.page-head > .row { flex-wrap: wrap; }
 .page-head p { color: var(--ink-2); margin-top: 6px; }
 .section { margin-top: 34px; }
 .section-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
@@ -193,3 +196,26 @@ input[type="checkbox"] { accent-color: var(--ember); width: 16px; height: 16px; 
 .env-block { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; user-select: text; max-height: 220px; overflow: auto; }
 .about { max-width: 640px; }
 .about p { line-height: 1.6; margin: 0; }
+
+/* Motion: pages rise in, windows pop in and out, the status bar slides up, tabs and buttons ease between states.
+   Short and quiet, and off when the system asks for reduced motion. */
+@keyframes rise-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.96); } }
+@keyframes pop-out { to { opacity: 0; transform: translateY(4px) scale(0.97); } }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } }
+.page { animation: rise-in 0.22s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.overlay { animation: fade-in 0.16s ease-out; }
+.overlay .modal { animation: pop-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.overlay.closing { animation: fade-out 0.16s ease-in forwards; pointer-events: none; }
+.overlay.closing .modal { animation: pop-out 0.16s ease-in forwards; }
+.toast { animation: toast-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.nav { transition: background-color 0.18s ease, color 0.18s ease; }
+.btn { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease; }
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.pill { transition: background-color 0.2s ease, color 0.2s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .page, .overlay, .overlay .modal, .toast { animation: none; }
+  .nav, .btn, .pill { transition: none; }
+}

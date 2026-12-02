@@ -6,6 +6,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- Page headers wrap their buttons onto a second line instead of squeezing the description into a narrow column.
 - **Linux:** Meilisearch's builds need glibc 2.39 or newer (Ubuntu 24.04+). On older systems BocaServ now refuses to install it with that reason (and points to Typesense) instead of installing a server that cannot start.
 - Web server: stopping or reloading could wait forever while a browser or a dev server kept a connection open; open connections now get 3 seconds.
 - The Open button next to each site did nothing: the app was not allowed to open web addresses. It opens the site in your browser again.
@@ -21,6 +22,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Motion: pages rise in when you switch tabs, windows pop in and fade out when they close, the status bar slides up, and tabs and buttons ease between states (all off with Reduce motion).
 - Marketplace: MariaDB on Linux (x86_64) and Windows, from MariaDB's official download API with sha256s, on port 3307 next to MySQL. MariaDB publishes no macOS build, and BocaServ says so.
 - About: Help → About BocaServ in the menu bar (and "About BocaServ" in the sidebar) shows the version, that BocaServ is open source (MIT), coded by Sief Hesham from Boca Pro, with links to the source and releases.
 - Service settings, like Herd: "Settings" on a service (Dashboard or Marketplace) opens its Laravel .env lines (host, port, user, password, keys) to copy, or to add to a project's .env in one click. The Dashboard shows MySQL, PostgreSQL, Redis, Mailpit and whatever else you installed; everything is in the Marketplace.
