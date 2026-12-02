@@ -14,7 +14,13 @@ use crate::sites::{self, pid_alive, run_dir};
 use crate::tools::Tool;
 use crate::{paths, versions};
 
-pub const SERVICES: [Tool; 4] = [Tool::Mysql, Tool::Postgres, Tool::Redis, Tool::Mailpit];
+pub const SERVICES: [Tool; 5] = [
+    Tool::Mysql,
+    Tool::Postgres,
+    Tool::Redis,
+    Tool::Mailpit,
+    Tool::Meilisearch,
+];
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
@@ -33,6 +39,7 @@ pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
         Tool::Postgres => cfg.postgres_port,
         Tool::Redis => cfg.redis_port,
         Tool::Mailpit => cfg.mailpit_smtp_port,
+        Tool::Meilisearch => cfg.meilisearch_port,
         _ => 0,
     }
 }
@@ -56,7 +63,7 @@ fn data_dir(tool: Tool, version: &str) -> PathBuf {
 pub(crate) fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
     let dir = paths::tool_dir(tool.name()).join(version);
     match tool {
-        Tool::Mailpit => dir.join(crate::proc::exe(name)),
+        Tool::Mailpit | Tool::Meilisearch => dir.join(crate::proc::exe(name)),
         // The Windows Redis zip is flat.
         Tool::Redis if cfg!(windows) => dir.join(crate::proc::exe(name)),
         _ => dir.join("bin").join(crate::proc::exe(name)),
@@ -72,8 +79,11 @@ pub fn status() -> Result<Vec<Status>> {
             version: version(tool),
             running: pid_alive(&pidfile(tool)),
             port: port(tool, &cfg),
-            url: (tool == Tool::Mailpit)
-                .then(|| format!("http://127.0.0.1:{}", cfg.mailpit_http_port)),
+            url: match tool {
+                Tool::Mailpit => Some(format!("http://127.0.0.1:{}", cfg.mailpit_http_port)),
+                Tool::Meilisearch => Some(format!("http://127.0.0.1:{}", cfg.meilisearch_port)),
+                _ => None,
+            },
         })
         .collect())
 }
@@ -206,6 +216,24 @@ pub fn start(tool: Tool) -> Result<()> {
                 "starting Redis",
             )?;
             wait_for(&pid)?;
+        }
+        Tool::Meilisearch => {
+            fs::create_dir_all(&data)?;
+            // Development mode: no master key needed, only on 127.0.0.1.
+            let child = Command::new(bin(tool, &v, "meilisearch"))
+                .arg("--http-addr")
+                .arg(format!("127.0.0.1:{port}"))
+                .arg("--db-path")
+                .arg(data.join("data.ms"))
+                .arg("--dump-dir")
+                .arg(data.join("dumps"))
+                .args(["--env", "development", "--no-analytics"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .context("starting Meilisearch")?;
+            fs::write(&pid, child.id().to_string())?;
         }
         Tool::Mailpit => {
             fs::create_dir_all(&data)?;

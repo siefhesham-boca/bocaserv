@@ -10,6 +10,7 @@ const ABOUT: Partial<Record<Tool, string[]>> = {
   postgres: ["User postgres, no password"],
   redis: ["For cache, sessions and queues"],
   mailpit: ["Catches every email your apps send"],
+  meilisearch: ["Search for Laravel Scout", "No master key (development)"],
 };
 
 export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey) => void }) {
@@ -194,7 +195,7 @@ function ServiceCard(p: {
         )}
         {s.running && s.url && (
           <button className="link" onClick={() => openUrl(s.url!)}>
-            Open inbox
+            {s.tool === "mailpit" ? "Open inbox" : "Open dashboard"}
           </button>
         )}
         {s.running && sql && p.heidi && (

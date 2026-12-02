@@ -26,10 +26,12 @@ pub enum Tool {
     Redis,
     Mailpit,
     Heidisql,
+    Bun,
+    Meilisearch,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 9] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -39,6 +41,8 @@ impl Tool {
         Tool::Redis,
         Tool::Mailpit,
         Tool::Heidisql,
+        Tool::Bun,
+        Tool::Meilisearch,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +56,8 @@ impl Tool {
             Tool::Redis => "redis",
             Tool::Mailpit => "mailpit",
             Tool::Heidisql => "heidisql",
+            Tool::Bun => "bun",
+            Tool::Meilisearch => "meilisearch",
         }
     }
 
@@ -67,6 +73,8 @@ impl Tool {
             Tool::Redis => "Redis",
             Tool::Mailpit => "Mailpit",
             Tool::Heidisql => "HeidiSQL",
+            Tool::Bun => "Bun",
+            Tool::Meilisearch => "Meilisearch",
         }
     }
 }
@@ -125,6 +133,8 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             .map(|c| c.version)
             .collect(),
         Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
+        Tool::Bun => gh_tags("oven-sh/bun", "bun-v", 2)?,
+        Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
         // Only the version on the download page: that page is where its checksums are published.
         Tool::Heidisql if platform().os == Os::Windows => {
             let page = get_text("https://www.heidisql.com/download.php")?;
@@ -237,7 +247,15 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
             }
             match a.unpack {
                 Unpack::TarGz { strip } => extract_tar_gz(&file, &staging, strip)?,
-                Unpack::File(name) => fs::rename(&file, staging.join(name))?,
+                Unpack::File(name) => {
+                    fs::rename(&file, staging.join(name))?;
+                    // Single-file downloads are programs (or a .phar run by php): make them runnable.
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(staging.join(name), fs::Permissions::from_mode(0o755))?;
+                    }
+                }
                 Unpack::Source => build_redis(&file, &staging)?,
                 Unpack::PostgresSource => build_postgres(&file, &staging)?,
                 Unpack::MacZip => unzip_mac(&file, &staging)?,
@@ -696,6 +714,8 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Node => ("win", if arm { "arm64" } else { "x64" }),
             Tool::Caddy => ("windows", if arm { "arm64" } else { "amd64" }),
             Tool::Mailpit => ("windows", if arm { "arm64" } else { "amd64" }),
+            Tool::Bun => ("windows", if arm { "aarch64" } else { "x64" }),
+            Tool::Meilisearch => ("windows", "amd64"),
             Tool::Postgres => ("pc-windows-msvc", if arm { "aarch64" } else { "x86_64" }),
             Tool::Mysql => ("winx64", "x64"),
             Tool::Heidisql => ("win64", "x64"),
@@ -731,6 +751,18 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             }
             ("macos", "arm64")
         }
+        Tool::Meilisearch => (
+            if mac { "macos" } else { "linux" },
+            match (mac, arm) {
+                (true, true) => "apple-silicon",
+                (false, true) => "aarch64",
+                _ => "amd64",
+            },
+        ),
+        Tool::Bun => (
+            if mac { "darwin" } else { "linux" },
+            if arm { "aarch64" } else { "x64" },
+        ),
         Tool::Mailpit => (
             if mac { "darwin" } else { "linux" },
             if arm { "arm64" } else { "amd64" },
@@ -782,6 +814,37 @@ fn windows_artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 checksum: Checksum::Sha512(checksum_for(&sums, &file)?),
                 url: format!("{base}/{file}"),
                 unpack: Unpack::Zip { strip: 0 },
+            }]
+        }
+        // One binary per system. GitHub records its sha256; when the API limit is used up we fall back to HTTPS only.
+        Tool::Meilisearch => {
+            let ext = if os == "windows" { ".exe" } else { "" };
+            let file = format!("meilisearch-{os}-{arch}{ext}");
+            let checksum =
+                gh_asset_sha256("meilisearch/meilisearch", &format!("v{version}"), &file)
+                    .map(Checksum::Sha256)
+                    .unwrap_or(Checksum::None);
+            vec![Artifact {
+                checksum,
+                url: format!(
+                    "https://github.com/meilisearch/meilisearch/releases/download/v{version}/{file}"
+                ),
+                unpack: Unpack::File(if ext.is_empty() {
+                    "meilisearch"
+                } else {
+                    "meilisearch.exe"
+                }),
+            }]
+        }
+        // Bun's release zips (one folder inside) with the release's SHASUMS256.txt.
+        Tool::Bun => {
+            let base = format!("https://github.com/oven-sh/bun/releases/download/bun-v{version}");
+            let file = format!("bun-{os}-{arch}.zip");
+            let sums = get_text(&format!("{base}/SHASUMS256.txt"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha256(checksum_for(&sums, &file)?),
+                url: format!("{base}/{file}"),
+                unpack: Unpack::Zip { strip: 1 },
             }]
         }
         // shortcut: Mailpit publishes no checksums; HTTPS from GitHub releases only.
@@ -922,6 +985,37 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
                 ),
                 checksum: Checksum::Sha256(sha),
                 unpack: Unpack::MacZip,
+            }]
+        }
+        // One binary per system. GitHub records its sha256; when the API limit is used up we fall back to HTTPS only.
+        Tool::Meilisearch => {
+            let ext = if os == "windows" { ".exe" } else { "" };
+            let file = format!("meilisearch-{os}-{arch}{ext}");
+            let checksum =
+                gh_asset_sha256("meilisearch/meilisearch", &format!("v{version}"), &file)
+                    .map(Checksum::Sha256)
+                    .unwrap_or(Checksum::None);
+            vec![Artifact {
+                checksum,
+                url: format!(
+                    "https://github.com/meilisearch/meilisearch/releases/download/v{version}/{file}"
+                ),
+                unpack: Unpack::File(if ext.is_empty() {
+                    "meilisearch"
+                } else {
+                    "meilisearch.exe"
+                }),
+            }]
+        }
+        // Bun's release zips (one folder inside) with the release's SHASUMS256.txt.
+        Tool::Bun => {
+            let base = format!("https://github.com/oven-sh/bun/releases/download/bun-v{version}");
+            let file = format!("bun-{os}-{arch}.zip");
+            let sums = get_text(&format!("{base}/SHASUMS256.txt"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha256(checksum_for(&sums, &file)?),
+                url: format!("{base}/{file}"),
+                unpack: Unpack::Zip { strip: 1 },
             }]
         }
         // shortcut: Mailpit publishes no checksums; HTTPS from GitHub releases only.
