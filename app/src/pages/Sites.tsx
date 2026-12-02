@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, EnvChange, Site, Tool, Worker } from "../api";
+import { api, EnvChange, shareApi, Site, Tool, Worker } from "../api";
 import { Menu, Modal, Page, StatusPill, Tile, Toast, useAction, useLoad } from "../ui";
 
 const describe = (changes: EnvChange[]) => changes.map((c) => `${c.key}: ${c.old ?? "(not set)"} → ${c.new}`).join("\n");
@@ -17,7 +17,11 @@ export default function Sites({ tick }: { tick: number }) {
   const [addingProxy, setAddingProxy] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [sharing, setSharing] = useState<Site | null>(null);
+  const { data: shareData, reload: reloadShares } = useLoad(shareApi.list, [tick]);
+  const [shares, shareStatus] = shareData ?? [[], { version: null, token: false }];
   const refresh = () => (reload(), reloadRunning());
+  const stopSharing = (site: string) => action.run(`share-${site}`, `Stopping the share of ${site}…`, async () => (await shareApi.stop(site), reloadShares()));
 
   const pickFolder = async () => {
     const dir = await open({ directory: true });
@@ -73,6 +77,35 @@ export default function Sites({ tick }: { tick: number }) {
         </>
       }
     >
+      {shares.length > 0 && (
+        <section className="group">
+          <h2 className="group-title">Shared on the internet</h2>
+          <div className="list">
+            {shares.map((sh) => (
+              <div className="svc-row" key={sh.site}>
+                <span className="dot on" aria-hidden />
+                <div className="grow">
+                  <div className="title">{sh.url ?? "Connecting…"}</div>
+                  <div className="sub">Anyone with this link sees {sh.local.replace("https://", "")}</div>
+                </div>
+                {sh.url && (
+                  <>
+                    <button className="btn ghost sm" onClick={() => navigator.clipboard.writeText(sh.url!)}>
+                      Copy link
+                    </button>
+                    <button className="btn ghost sm" onClick={() => openUrl(sh.url!)}>
+                      Open
+                    </button>
+                  </>
+                )}
+                <button className="btn sm" disabled={!!action.busy} onClick={() => stopSharing(sh.site)}>
+                  Stop sharing
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="list">
         {sites?.length === 0 && (
           <div className="empty">
@@ -123,7 +156,8 @@ export default function Sites({ tick }: { tick: number }) {
             </button>
             <Menu
               label={`More for ${s.name}`}
-              items={s.driver === "proxy" ? [{ label: "Remove proxy", danger: true, onSelect: () => remove(s) }] : [
+              items={s.driver === "proxy" ? [{ label: "Share on the internet…", onSelect: () => setSharing(s) }, { label: "Remove proxy", danger: true, onSelect: () => remove(s) }] : [
+                shares.some((x) => x.site === s.name) ? { label: "Stop sharing", onSelect: () => stopSharing(s.name) } : { label: "Share on the internet…", onSelect: () => setSharing(s) },
                 { label: "Connect database and mail…", onSelect: () => setEnvFor(s) },
                 ...(s.driver === "laravel" ? [{ label: "Workers (queue, scheduler, Horizon, Reverb)…", onSelect: () => setWorkersFor(s) }] : []),
                 { label: "Logs…", onSelect: () => setLogsFor(s) },
@@ -138,6 +172,22 @@ export default function Sites({ tick }: { tick: number }) {
       {envFor && <EnvModal site={envFor} onClose={() => setEnvFor(null)} action={action} />}
       {workersFor && <WorkersModal site={workersFor} onClose={() => setWorkersFor(null)} />}
       {logsFor && <LogsModal site={logsFor} onClose={() => setLogsFor(null)} />}
+      {sharing && (
+        <ShareModal
+          site={sharing}
+          hasToken={shareStatus.token}
+          onClose={() => setSharing(null)}
+          onShare={(subdomain, token) => {
+            const s = sharing;
+            setSharing(null);
+            action.run(`share-${s.name}`, shareStatus.version ? `Sharing ${s.name}…` : "Downloading Expose, then sharing…", async () => {
+              const url = await shareApi.start(s.name, subdomain || null, token || null);
+              reloadShares();
+              await navigator.clipboard.writeText(url).catch(() => {});
+            });
+          }}
+        />
+      )}
       {addingProxy && <ProxyModal onClose={() => setAddingProxy(false)} action={action} onDone={refresh} />}
       {adding && <AddProjectModal dir={adding} onClose={() => setAdding(null)} onAdd={(kind) => link(adding, kind)} />}
       {creating && <NewLaravelModal onClose={() => setCreating(false)} pickFolder={pickFolder} onCreate={newLaravel} />}
@@ -422,6 +472,49 @@ function LogsModal({ site, onClose }: { site: Site; onClose: () => void }) {
           </pre>
         </>
       )}
+    </Modal>
+  );
+}
+
+function ShareModal(p: { site: Site; hasToken: boolean; onClose: () => void; onShare: (subdomain: string, token: string) => void }) {
+  const [token, setToken] = useState("");
+  const [subdomain, setSubdomain] = useState("");
+  const ready = p.hasToken || token.trim().length > 0;
+  return (
+    <Modal
+      title={`Share ${p.site.name}`}
+      onClose={p.onClose}
+      footer={
+        <>
+          <button className="btn" onClick={p.onClose}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!ready} onClick={() => p.onShare(subdomain.trim(), token.trim())}>
+            Share
+          </button>
+        </>
+      }
+    >
+      <p className="muted">
+        Expose gives {p.site.url.replace("https://", "")} a public https link, for a client, a phone or a webhook. Anyone with the link can open the site
+        until you stop sharing. The link is copied when it is ready.
+      </p>
+      {!p.hasToken && (
+        <label className="stack">
+          <span className="muted">
+            Expose token: sign up free at{" "}
+            <a href="#" onClick={(e) => (e.preventDefault(), openUrl("https://expose.dev/dashboard"))}>
+              expose.dev
+            </a>{" "}
+            and copy it from the dashboard
+          </span>
+          <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+        </label>
+      )}
+      <label className="stack">
+        <span className="muted">Subdomain (optional, Expose Pro)</span>
+        <input placeholder={p.site.name} value={subdomain} onChange={(e) => setSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} />
+      </label>
     </Modal>
   );
 }

@@ -211,3 +211,12 @@ export const mcpApi = {
   connect: (request: McpRequest) => invoke<string>("mcp_connect", { request }),
   disconnect: (c: McpConnected) => invoke<void>("mcp_disconnect", { name: c.name, target: c.target, site: c.site }),
 };
+
+export type Share = { site: string; local: string; url: string | null };
+export type ShareStatus = { version: string | null; token: boolean };
+
+export const shareApi = {
+  list: () => invoke<[Share[], ShareStatus]>("share_list"),
+  start: (site: string, subdomain: string | null, token: string | null) => invoke<string>("share_start", { site, subdomain, token }),
+  stop: (site: string) => invoke<void>("share_stop", { site }),
+};

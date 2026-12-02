@@ -16,6 +16,7 @@ pub mod php_ext;
 pub mod privileged;
 pub mod proc;
 pub mod services;
+pub mod share;
 pub mod shims;
 pub mod sites;
 pub mod tools;

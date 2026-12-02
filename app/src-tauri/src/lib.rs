@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{autopilot, db, doctor, env, mcp, php_ext, services, sites, versions, workers};
+use bocaserv_core::{
+    autopilot, db, doctor, env, mcp, php_ext, services, share, sites, versions, workers,
+};
 
 type Res<T> = Result<T, String>;
 
@@ -316,6 +318,38 @@ async fn mcp_disconnect(name: String, target: String, site: Option<String>) -> R
 }
 
 #[tauri::command]
+async fn share_list() -> Res<(Vec<share::Share>, share::Status)> {
+    blocking(|| Ok((share::list()?, share::status()))).await
+}
+
+#[tauri::command]
+async fn share_start(
+    site: String,
+    subdomain: Option<String>,
+    token: Option<String>,
+) -> Res<String> {
+    blocking(move || {
+        if let Some(t) = token.filter(|t| !t.trim().is_empty()) {
+            if share::status().version.is_none() {
+                share::install()?;
+            }
+            share::set_token(&t)?;
+        }
+        share::start(&site, subdomain.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn share_stop(site: String) -> Res<()> {
+    blocking(move || {
+        share::stop(&site);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn autopilot_activity(id: String) -> Res<autopilot::Activity> {
     blocking(move || autopilot::activity(&id)).await
 }
@@ -517,6 +551,9 @@ pub fn run() {
             mcp_list,
             mcp_connect,
             mcp_disconnect,
+            share_list,
+            share_start,
+            share_stop,
             autopilot_activity,
             autopilot_tasks,
             autopilot_runs,

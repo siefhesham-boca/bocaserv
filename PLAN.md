@@ -56,4 +56,5 @@ Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/st
 - [ ] MCP servers: catalog of common ones, run and connect them to projects and AI tools
 - [x] Autopilot: Linear issues worked by Claude Code or Codex, one at a time per project, with Timemator time entries
 - [x] MCP servers: a catalog connected to Claude Code, Codex, Cursor or a project's .mcp.json
+- [x] Share a site on a public link through Expose
 - [ ] TUI, command palette, themes, languages

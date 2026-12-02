@@ -146,6 +146,7 @@ boca logs shop                    # end of the Laravel log; --file horizon / "PH
 boca queue shop                   # waiting and failed jobs; retry <id|all>, forget <id|all>, clear <queue>
 boca autopilot                    # your Linear issues and runs; queue <ISSUE>, stop, log, timemator
 boca mcp                          # MCP servers for Claude Code, Codex and Cursor; add <id> --to claude,codex, remove <name>
+boca share shop                   # a public https link for shop.test through Expose; boca share lists, boca unshare shop stops
 boca monitor                      # CPU, memory, disks, network, busiest processes, AI CLIs
 boca php settings memory_limit=1G # php.ini values for one PHP version (--php 8.4)
 boca php ext add xdebug --php 8.4 # once (macOS: a rebuild of that PHP; Windows: the PECL DLL)

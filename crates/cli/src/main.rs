@@ -1,8 +1,8 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
 use bocaserv_core::{
-    autopilot, db, dns, doctor, env, mcp, pg_ext, php_ext, privileged, services, shims, sites,
-    versions, workers,
+    autopilot, db, dns, doctor, env, mcp, pg_ext, php_ext, privileged, services, share, shims,
+    sites, versions, workers,
 };
 use clap::{Parser, Subcommand};
 
@@ -107,6 +107,19 @@ enum Command {
         #[arg(long)]
         remove: bool,
     },
+    /// Share a site on a public https address through Expose (expose.dev): `boca share shop`;
+    /// with no site, list what is shared; `--token <token>` saves your Expose token first
+    Share {
+        site: Option<String>,
+        /// A reserved Expose subdomain (Expose Pro)
+        #[arg(long)]
+        subdomain: Option<String>,
+        /// Your Expose token, from expose.dev/dashboard
+        #[arg(long)]
+        token: Option<String>,
+    },
+    /// Stop sharing a site
+    Unshare { site: String },
     /// Stop serving a linked site or proxy
     Unlink { name: String },
     /// Laravel background processes of a site: `boca worker shop queue on`; with no worker, list them;
@@ -573,6 +586,39 @@ fn run(command: Command) -> Result<()> {
             if sites::is_running() {
                 sites::start()?;
             }
+        }
+        Command::Share {
+            site,
+            subdomain,
+            token,
+        } => {
+            if let Some(t) = token {
+                if share::status().version.is_none() {
+                    println!("Installing Expose {}", share::install()?);
+                }
+                share::set_token(&t)?;
+                println!("Saved your Expose token");
+            }
+            match site {
+                Some(site) => {
+                    let url = share::start(&site, subdomain.as_deref())?;
+                    println!("{site} is shared at {url}\nStop it with: boca unshare {site}");
+                }
+                None => {
+                    let list = share::list()?;
+                    if list.is_empty() {
+                        println!("Nothing is shared. Share a site with: boca share <site>");
+                    }
+                    for s in list {
+                        let url = s.url.unwrap_or_else(|| "connecting…".into());
+                        println!("{:<22} {url}  →  {}", s.site, s.local);
+                    }
+                }
+            }
+        }
+        Command::Unshare { site } => {
+            share::stop(&site);
+            println!("Stopped sharing {site}");
         }
         Command::Unlink { name } => {
             sites::unlink(&name)?;
