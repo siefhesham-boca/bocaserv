@@ -898,7 +898,12 @@ fn build_source(tool: Tool, archive: &Path, dest: &Path) -> Result<()> {
                 build_step(&ev_src, "make", &["-j", &jobs, "install"], "libevent")?;
                 let with = format!("--with-libevent={}", ev.display());
                 // macOS 26 dropped a constant memcached's optional macOS sandbox code uses; build without that part.
-                build_step(&src, "./configure", &[with.as_str(), "ac_cv_func_sandbox_init=no"], what)?;
+                build_step(
+                    &src,
+                    "./configure",
+                    &[with.as_str(), "ac_cv_func_sandbox_init=no"],
+                    what,
+                )?;
                 build_step(&src, "make", &["-j", &jobs], what)?;
                 vec![src.join("memcached")]
             }
