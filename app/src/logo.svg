@@ -1,19 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <title>BocaServ</title>
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#F26A3D"/>
-      <stop offset="1" stop-color="#C8411F"/>
-    </linearGradient>
-  </defs>
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
-  <!-- A "B" built from two server units on a stem -->
-  <g fill="#fff">
-    <rect x="300" y="250" width="96" height="524" rx="40"/>
-    <path d="M360 250h220a126 126 0 0 1 0 252H360z"/>
-    <path d="M360 522h250a126 126 0 0 1 0 252H360z"/>
-  </g>
-  <!-- status lights -->
-  <circle cx="560" cy="376" r="34" fill="#C8411F"/>
-  <circle cx="590" cy="648" r="34" fill="#C8411F"/>
+  <title>BocaServ by Boca Pro</title>
+  <!-- Boca Pro colours: navy #0B304A, sky #0E98D6, on white -->
+  <rect x="64" y="64" width="896" height="896" rx="210" fill="#FFFFFF"/>
+  <path fill="#0B304A" fill-rule="evenodd" d="M296 236H566a132 132 0 0 1 0 264H296Z M296 500H596a144 144 0 0 1 0 288H296Z M412 330H556a38 38 0 0 1 0 76H412Z M412 592H588a50 50 0 0 1 0 100H412Z"/>
+  <path fill="#FFFFFF" d="M280 220H486L280 426Z"/>
+  <path fill="#0E98D6" d="M296 236H446L296 386Z"/>
 </svg>

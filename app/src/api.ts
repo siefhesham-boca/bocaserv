@@ -175,3 +175,15 @@ export const phpApi = {
   setSettings: (version: string, values: Record<string, string>) => invoke<void>("php_settings_set", { version, values }),
   defaultVersion: (tool: Tool) => invoke<string | null>("tool_default_get", { tool }),
 };
+
+export type AutopilotSettings = { linear_api_key: string; agent: string; instructions: string; projects: Record<string, string> };
+export type AutopilotTask = { id: string; title: string; url: string; state: string; project: string | null; team: string; description: string; folder: string | null };
+export type AutopilotRun = { id: string; title: string; url: string; folder: string; agent: string; started: number; finished: number; status: "queued" | "running" | "done" | "failed" | "stopped"; sent_to_timemator: boolean };
+export const autopilotApi = {
+  settings: () => invoke<AutopilotSettings>("autopilot_settings"),
+  saveSettings: (settings: AutopilotSettings) => invoke<void>("autopilot_settings_set", { settings }),
+  tasks: () => invoke<AutopilotTask[]>("autopilot_tasks"),
+  /** The runs, and whether Timemator is installed. */
+  runs: () => invoke<[AutopilotRun[], boolean]>("autopilot_runs"),
+  act: (action: "queue" | "stop" | "remove" | "timemator" | "log", id: string) => invoke<string>("autopilot_do", { action, id }),
+};

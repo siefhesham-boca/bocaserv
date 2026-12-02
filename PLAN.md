@@ -54,5 +54,5 @@ Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/st
 - [ ] Idle suspend of workers and services; pause a site
 - [ ] Site doctor, cleanup, update/rollback of BocaServ itself, bug report
 - [ ] MCP servers: catalog of common ones, run and connect them to projects and AI tools
-- [ ] Autopilot: task sources (Linear first) worked by the AI CLI found, one task at a time per project
+- [x] Autopilot: Linear issues worked by Claude Code or Codex, one at a time per project, with Timemator time entries
 - [ ] TUI, command palette, themes, languages

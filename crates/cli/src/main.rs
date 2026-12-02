@@ -1,7 +1,8 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
 use bocaserv_core::{
-    db, dns, doctor, env, pg_ext, php_ext, privileged, services, shims, sites, versions, workers,
+    autopilot, db, dns, doctor, env, pg_ext, php_ext, privileged, services, shims, sites, versions,
+    workers,
 };
 use clap::{Parser, Subcommand};
 
@@ -116,6 +117,14 @@ enum Command {
         worker: Option<String>,
         /// on or off
         state: Option<String>,
+    },
+    /// Work your Linear issues with Claude Code or Codex: `boca autopilot` lists issues and runs;
+    /// `boca autopilot queue ENG-12`, `stop ENG-12`, `log ENG-12`, `timemator ENG-12` (settings are in the app)
+    Autopilot {
+        /// queue, stop, log or timemator
+        action: Option<String>,
+        /// The Linear issue key
+        id: Option<String>,
     },
     /// A Laravel site's queue: pending jobs and failed jobs; `boca queue shop retry <id|all>`,
     /// `boca queue shop forget <id|all>`, `boca queue shop clear <queue>`
@@ -574,6 +583,29 @@ fn run(command: Command) -> Result<()> {
             _ => anyhow::bail!(
                 "usage: boca worker <site> [queue|schedule|horizon|reverb on|off | restart]"
             ),
+        },
+        Command::Autopilot { action, id } => match (action.as_deref(), id.as_deref()) {
+            (None, _) => {
+                autopilot::tick()?;
+                for r in autopilot::runs()? {
+                    println!("{:<10} {:<8} {}  ({})", r.id, r.status, r.title, r.folder);
+                }
+                for t in autopilot::tasks()? {
+                    let folder = t.folder.as_deref().unwrap_or("no folder set");
+                    println!("{:<10} {:<12} {}  [{folder}]", t.id, t.state, t.title);
+                }
+            }
+            (Some("queue"), Some(id)) => println!("{id}: queued in {}", autopilot::queue(id)?),
+            (Some("stop"), Some(id)) => {
+                autopilot::stop(id)?;
+                println!("{id}: stopped");
+            }
+            (Some("log"), Some(id)) => print!("{}", autopilot::log(id)?),
+            (Some("timemator"), Some(id)) => {
+                autopilot::send_to_timemator(id)?;
+                println!("{id}: sent to Timemator");
+            }
+            _ => anyhow::bail!("usage: boca autopilot [queue|stop|log|timemator <ISSUE>]"),
         },
         Command::Queue {
             site,

@@ -2,7 +2,7 @@
 
 # BocaServ
 
-Open-source local development environment for PHP and Node projects on macOS, Linux and Windows.
+Open-source local development environment for PHP and Node projects on macOS, Linux and Windows, by Boca Pro.
 A desktop app and a `boca` CLI that install PHP, Node, Composer and Caddy in several versions side by side,
 serve your projects at `https://<name>.test`, pin tool versions per project, and keep each project's `.env` in sync.
 
@@ -144,6 +144,7 @@ boca worker shop queue on         # php artisan queue:work, started now and with
 boca worker shop restart          # reload workers after changing job code
 boca logs shop                    # end of the Laravel log; --file horizon / "PHP 8.4" / "Web server"
 boca queue shop                   # waiting and failed jobs; retry <id|all>, forget <id|all>, clear <queue>
+boca autopilot                    # your Linear issues and runs; queue <ISSUE>, stop, log, timemator
 boca monitor                      # CPU, memory, disks, network, busiest processes, AI CLIs
 boca php settings memory_limit=1G # php.ini values for one PHP version (--php 8.4)
 boca php ext add xdebug --php 8.4 # once (macOS: a rebuild of that PHP; Windows: the PECL DLL)

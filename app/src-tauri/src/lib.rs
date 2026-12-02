@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{db, doctor, env, php_ext, services, sites, versions, workers};
+use bocaserv_core::{autopilot, db, doctor, env, php_ext, services, sites, versions, workers};
 
 type Res<T> = Result<T, String>;
 
@@ -287,6 +287,47 @@ async fn site_queue_action(name: String, action: String, id: String) -> Res<()> 
 }
 
 #[tauri::command]
+async fn autopilot_settings() -> Res<autopilot::Settings> {
+    blocking(autopilot::settings).await
+}
+
+#[tauri::command]
+async fn autopilot_settings_set(settings: autopilot::Settings) -> Res<()> {
+    blocking(move || autopilot::save_settings(&settings)).await
+}
+
+#[tauri::command]
+async fn autopilot_tasks() -> Res<Vec<autopilot::Task>> {
+    blocking(autopilot::tasks).await
+}
+
+#[tauri::command]
+async fn autopilot_runs() -> Res<(Vec<autopilot::Run>, bool)> {
+    blocking(|| {
+        autopilot::tick()?;
+        Ok((autopilot::runs()?, autopilot::timemator()))
+    })
+    .await
+}
+
+/// `action`: queue, stop, remove, timemator (send the run's time) or log (returns the run's output).
+#[tauri::command]
+async fn autopilot_do(action: String, id: String) -> Res<String> {
+    blocking(move || {
+        match action.as_str() {
+            "queue" => return autopilot::queue(&id),
+            "stop" => autopilot::stop(&id)?,
+            "remove" => autopilot::remove(&id)?,
+            "timemator" => autopilot::send_to_timemator(&id)?,
+            "log" => return autopilot::log(&id),
+            _ => anyhow::bail!("unknown autopilot action {action}"),
+        }
+        Ok(String::new())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn site_workers_restart(name: String) -> Res<()> {
     blocking(move || workers::restart(&name)).await
 }
@@ -447,6 +488,11 @@ pub fn run() {
             site_workers_restart,
             site_queues,
             site_queue_action,
+            autopilot_settings,
+            autopilot_settings_set,
+            autopilot_tasks,
+            autopilot_runs,
+            autopilot_do,
             site_logs,
             site_log,
             site_proxy,
@@ -472,6 +518,13 @@ pub fn run() {
         .setup(|app| {
             tray(app)?;
             app_menu(app)?;
+            // Autopilot: notice finished runs and start queued ones, also while the window is closed.
+            std::thread::spawn(|| {
+                loop {
+                    let _ = autopilot::tick();
+                    std::thread::sleep(std::time::Duration::from_secs(10));
+                }
+            });
             // Every download reports its progress to the window as [file, bytes so far, total bytes].
             let handle = app.handle().clone();
             tools::on_progress(Box::new(move |file, done, total| {
@@ -573,7 +626,10 @@ fn toggle_panel(app: &tauri::AppHandle, icon: tauri::Rect) {
         icon.position.to_physical::<f64>(scale),
         icon.size.to_physical::<f64>(scale),
     );
-    let width = w.outer_size().map(|s| s.width as f64).unwrap_or(360.0 * scale);
+    let width = w
+        .outer_size()
+        .map(|s| s.width as f64)
+        .unwrap_or(360.0 * scale);
     // Centered under the icon; on Windows/Linux the taskbar is usually at the bottom, so open above it there.
     let y = if cfg!(target_os = "macos") || pos.y < 200.0 {
         pos.y + size.height + 6.0 * scale

@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 pub mod admin_ui;
+pub mod autopilot;
 pub mod db;
 pub mod dns;
 pub mod doctor;

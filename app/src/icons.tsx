@@ -47,3 +47,8 @@ export const QueueIcon = () => (
     <rect x="2" y="10.5" width="7" height="3" rx="1" />
   </svg>
 );
+export const AutopilotIcon = () => (
+  <svg {...base} aria-hidden>
+    <path d="M8 1.8 9.6 6.4 14.2 8 9.6 9.6 8 14.2 6.4 9.6 1.8 8 6.4 6.4Z" />
+  </svg>
+);
