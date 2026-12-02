@@ -533,7 +533,7 @@ fn gh_tags(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
 /// Tag names from `https://github.com/<repo>/tags.atom` (the newest ten).
 fn gh_tags_feed(repo: &str, prefix: &str) -> Result<Vec<String>> {
     let feed = get_text(&format!("https://github.com/{repo}/tags.atom"))?;
-    let tags: Vec<String> = feed_titles(&feed)
+    let tags: Vec<String> = feed_tags(&feed)
         .into_iter()
         .filter_map(|t| t.strip_prefix(prefix).map(str::to_string))
         .filter(|v| is_stable(v))
@@ -544,13 +544,14 @@ fn gh_tags_feed(repo: &str, prefix: &str) -> Result<Vec<String>> {
     Ok(tags)
 }
 
-/// The `<title>` of every `<entry>` in an Atom feed.
-fn feed_titles(feed: &str) -> Vec<String> {
+/// The tag name of every `<entry>` in a GitHub tags feed: the end of its `<id>` (titles can be release names
+/// like "Bun v1.4.5").
+fn feed_tags(feed: &str) -> Vec<String> {
     feed.split("<entry>")
         .skip(1)
         .filter_map(|e| {
-            let t = e.split("<title>").nth(1)?.split("</title>").next()?;
-            Some(t.trim().to_string())
+            let id = e.split("<id>").nth(1)?.split("</id>").next()?;
+            Some(id.rsplit('/').next()?.trim().to_string())
         })
         .collect()
 }
@@ -1215,9 +1216,10 @@ mod tests {
 
     #[test]
     fn reads_tag_feed() {
-        let feed = "<feed><title>Tags from mailpit</title><entry><id>1</id><title>v1.34.1</title></entry>\
-                    <entry><title>v1.35.0-beta</title></entry><entry><title>v1.34.0</title></entry></feed>";
-        assert_eq!(feed_titles(feed), ["v1.34.1", "v1.35.0-beta", "v1.34.0"]);
+        let feed = "<feed><title>Tags</title><entry><id>tag:github.com,2008:Repository/1/bun-v1.4.5</id>\
+                    <title>Bun v1.4.5</title></entry><entry><id>tag:github.com,2008:Repository/1/v1.59.0</id>\
+                    <title>v1.59.0 x</title></entry></feed>";
+        assert_eq!(feed_tags(feed), ["bun-v1.4.5", "v1.59.0"]);
     }
 
     #[test]
