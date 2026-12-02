@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense" | "mongodb" | "rustfs" | "elasticsearch" | "opensearch" | "valkey" | "memcached" | "beanstalkd";
+export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense" | "mongodb" | "rustfs" | "elasticsearch" | "opensearch" | "valkey" | "memcached" | "beanstalkd" | "mariadb";
 export const LANGUAGES: Tool[] = ["php", "node", "bun", "composer"];
-export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch", "typesense", "mongodb", "rustfs", "elasticsearch", "opensearch", "valkey", "memcached", "beanstalkd"];
+export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch", "typesense", "mongodb", "rustfs", "elasticsearch", "opensearch", "valkey", "memcached", "beanstalkd", "mariadb"];
 export const TOOL_NAMES: Record<Tool, string> = {
   php: "PHP",
   node: "Node.js",
@@ -23,6 +23,7 @@ export const TOOL_NAMES: Record<Tool, string> = {
   valkey: "Valkey",
   memcached: "Memcached",
   beanstalkd: "Beanstalkd",
+  mariadb: "MariaDB",
 };
 
 export type Fix =
@@ -120,4 +121,5 @@ export const IDENTITY: Record<Tool | "web", { mark: string; color: string }> = {
   valkey: { mark: "Va", color: "#5b4fc4" },
   memcached: { mark: "Mc", color: "#4f7f3a" },
   beanstalkd: { mark: "Be", color: "#9a7a2f" },
+  mariadb: { mark: "Ma", color: "#7a5230" },
 };

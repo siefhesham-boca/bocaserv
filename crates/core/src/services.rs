@@ -19,7 +19,7 @@ pub const TYPESENSE_KEY: &str = "bocaserv";
 /// The access and secret key of the local RustFS.
 pub const RUSTFS_KEYS: (&str, &str) = ("bocaserv", "bocaserv-secret");
 
-pub const SERVICES: [Tool; 13] = [
+pub const SERVICES: [Tool; 14] = [
     Tool::Mysql,
     Tool::Postgres,
     Tool::Redis,
@@ -33,6 +33,7 @@ pub const SERVICES: [Tool; 13] = [
     Tool::Valkey,
     Tool::Memcached,
     Tool::Beanstalkd,
+    Tool::Mariadb,
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +62,7 @@ pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
         Tool::Valkey => cfg.valkey_port,
         Tool::Memcached => cfg.memcached_port,
         Tool::Beanstalkd => cfg.beanstalkd_port,
+        Tool::Mariadb => cfg.mariadb_port,
         _ => 0,
     }
 }
@@ -240,6 +242,41 @@ pub fn start(tool: Tool) -> Result<()> {
                 "starting Redis",
             )?;
             wait_for(&pid)?;
+        }
+        Tool::Mariadb => {
+            let base = paths::tool_dir("mariadb").join(&v);
+            if !data.exists() {
+                fs::create_dir_all(&data)?;
+                // root without a password, like BocaServ's MySQL: local development only, bound to 127.0.0.1.
+                let mut init = if cfg!(windows) {
+                    Command::new(bin(tool, &v, "mariadb-install-db"))
+                } else {
+                    let mut c = Command::new(base.join("scripts/mariadb-install-db"));
+                    c.arg("--no-defaults")
+                        .arg(format!("--basedir={}", base.display()))
+                        .args(["--auth-root-authentication-method=normal", "--skip-test-db"]);
+                    c
+                };
+                init.arg(format!("--datadir={}", data.display()));
+                check(&mut init, "initializing MariaDB")?;
+            }
+            let mut cmd = Command::new(bin(tool, &v, "mariadbd"));
+            if !cfg!(windows) {
+                cmd.arg("--no-defaults")
+                    .arg(format!("--basedir={}", base.display()))
+                    .arg(format!("--socket={}", run.join("mariadb.sock").display()));
+            }
+            let child = cmd
+                .arg(format!("--datadir={}", data.display()))
+                .arg(format!("--port={port}"))
+                .arg("--bind-address=127.0.0.1")
+                .arg(format!("--log-error={}", log.display()))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("starting MariaDB")?;
+            fs::write(&pid, child.id().to_string())?;
         }
         Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
             fs::create_dir_all(&data)?;
@@ -496,6 +533,13 @@ pub fn laravel_env(tool: Tool) -> Result<Vec<(&'static str, String)>> {
             ("REDIS_CLIENT", "phpredis".into()),
             ("REDIS_HOST", "127.0.0.1".into()),
             ("REDIS_PORT", cfg.valkey_port.to_string()),
+        ],
+        Tool::Mariadb => vec![
+            ("DB_CONNECTION", "mariadb".into()),
+            ("DB_HOST", "127.0.0.1".into()),
+            ("DB_PORT", cfg.mariadb_port.to_string()),
+            ("DB_USERNAME", "root".into()),
+            ("DB_PASSWORD", String::new()),
         ],
         Tool::Mongodb => vec![
             ("DB_CONNECTION", "mongodb".into()),

@@ -21,6 +21,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Marketplace: MariaDB on Linux (x86_64) and Windows, from MariaDB's official download API with sha256s, on port 3307 next to MySQL. MariaDB publishes no macOS build, and BocaServ says so.
 - About: Help → About BocaServ in the menu bar (and "About BocaServ" in the sidebar) shows the version, that BocaServ is open source (MIT), coded by Sief Hesham from Boca Pro, with links to the source and releases.
 - Service settings, like Herd: "Settings" on a service (Dashboard or Marketplace) opens its Laravel .env lines (host, port, user, password, keys) to copy, or to add to a project's .env in one click. The Dashboard shows MySQL, PostgreSQL, Redis, Mailpit and whatever else you installed; everything is in the Marketplace.
 - Marketplace: RustFS (S3-compatible storage with a web console; what Lerd uses instead of MinIO, whose free builds have ended), Elasticsearch, OpenSearch (Linux and Windows), and Valkey, Memcached and Beanstalkd (built from their official source on macOS and Linux). All one click to install and start.

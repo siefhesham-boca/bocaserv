@@ -23,6 +23,7 @@ const ABOUT: Partial<Record<Tool, string[]>> = {
   valkey: ["Open-source Redis (drop-in for cache and queues)", "Port 6380, next to Redis"],
   memcached: ["In-memory cache (Laravel memcached store)", "64 MB"],
   beanstalkd: ["Work queue (Laravel beanstalkd queue driver)"],
+  mariadb: ["User root, no password", "Port 3307, next to MySQL"],
 };
 
 export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey) => void }) {

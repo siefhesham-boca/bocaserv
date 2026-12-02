@@ -10,6 +10,7 @@ const SECTIONS: { title: string; tools: { tool: Tool; about: string }[] }[] = [
     title: "Databases",
     tools: [
       { tool: "mysql", about: "The most used SQL database for Laravel and PHP apps." },
+      { tool: "mariadb", about: "MySQL-compatible database (Linux and Windows; no official macOS build)." },
       { tool: "postgres", about: "SQL database with JSON, full-text search and PostGIS." },
       { tool: "mongodb", about: "Document database for apps that store JSON-like records." },
     ],

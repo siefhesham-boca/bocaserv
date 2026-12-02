@@ -32,6 +32,7 @@ pub struct Config {
     pub valkey_port: u16,
     pub memcached_port: u16,
     pub beanstalkd_port: u16,
+    pub mariadb_port: u16,
     /// Every subfolder of a parked folder is a site.
     pub parked: Vec<PathBuf>,
     /// name -> folder
@@ -62,6 +63,7 @@ impl Default for Config {
             valkey_port: 6380,
             memcached_port: 11211,
             beanstalkd_port: 11300,
+            mariadb_port: 3307,
             parked: vec![],
             links: BTreeMap::new(),
             proxies: BTreeMap::new(),
@@ -413,6 +415,9 @@ pub fn set(key: &str, value: &str) -> Result<()> {
         }
         "rustfs-port" => cfg.rustfs_port = value.parse().context("rustfs-port must be a number")?,
         "valkey-port" => cfg.valkey_port = value.parse().context("valkey-port must be a number")?,
+        "mariadb-port" => {
+            cfg.mariadb_port = value.parse().context("mariadb-port must be a number")?
+        }
         "memcached-port" => {
             cfg.memcached_port = value.parse().context("memcached-port must be a number")?
         }
@@ -442,7 +447,7 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .context("mailpit-http-port must be a number")?
         }
         _ => bail!(
-            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port, rustfs-port, elasticsearch-port, opensearch-port, valkey-port, memcached-port, beanstalkd-port)"
+            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port, rustfs-port, elasticsearch-port, opensearch-port, valkey-port, memcached-port, beanstalkd-port, mariadb-port)"
         ),
     }
     save(&cfg)?;

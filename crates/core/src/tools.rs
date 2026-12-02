@@ -36,10 +36,11 @@ pub enum Tool {
     Valkey,
     Memcached,
     Beanstalkd,
+    Mariadb,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 19] = [
+    pub const ALL: [Tool; 20] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -59,6 +60,7 @@ impl Tool {
         Tool::Valkey,
         Tool::Memcached,
         Tool::Beanstalkd,
+        Tool::Mariadb,
     ];
 
     pub fn name(self) -> &'static str {
@@ -82,6 +84,7 @@ impl Tool {
             Tool::Valkey => "valkey",
             Tool::Memcached => "memcached",
             Tool::Beanstalkd => "beanstalkd",
+            Tool::Mariadb => "mariadb",
         }
     }
 
@@ -107,6 +110,7 @@ impl Tool {
             Tool::Valkey => "Valkey",
             Tool::Memcached => "Memcached",
             Tool::Beanstalkd => "Beanstalkd",
+            Tool::Mariadb => "MariaDB",
         }
     }
 }
@@ -168,6 +172,7 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
         Tool::Bun => gh_tags("oven-sh/bun", "bun-v", 2)?,
         Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
         Tool::Mongodb => mongodb_versions()?,
+        Tool::Mariadb => mariadb_versions()?,
         Tool::Rustfs => {
             os_arch(tool)?;
             gh_tags("rustfs/rustfs", "", 1)?
@@ -469,6 +474,84 @@ fn unzip_mac(archive: &Path, dest: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// MariaDB's download API: release series, their releases and files with sha256s.
+const MARIADB_API: &str = "https://downloads.mariadb.org/rest-api/mariadb";
+
+/// The server archive name for this OS: mariadb-11.8.10-linux-systemd-x86_64.tar.gz / mariadb-11.8.10-winx64.zip.
+fn mariadb_file(version: &str) -> Result<String> {
+    let (_, arch) = os_arch(Tool::Mariadb)?;
+    let ext = if platform().os == Os::Windows {
+        "zip"
+    } else {
+        "tar.gz"
+    };
+    Ok(format!("mariadb-{version}-{arch}.{ext}"))
+}
+
+/// The newest release of each stable MariaDB series that has a build for this system.
+fn mariadb_versions() -> Result<Vec<String>> {
+    os_arch(Tool::Mariadb)?;
+    let index: serde_json::Value = get_json(&format!("{MARIADB_API}/"))?;
+    let series: Vec<String> = index["major_releases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["release_status"] == "Stable")
+        .filter_map(|r| r["release_id"].as_str().map(str::to_string))
+        .collect();
+    let mut out: Vec<String> = std::thread::scope(|s| {
+        let checks: Vec<_> = series
+            .iter()
+            .map(|m| {
+                s.spawn(move || -> Option<String> {
+                    let latest: serde_json::Value =
+                        get_json(&format!("{MARIADB_API}/{m}/latest/")).ok()?;
+                    let (v, release) = latest["releases"].as_object()?.iter().next()?;
+                    let file = mariadb_file(v).ok()?;
+                    release["files"]
+                        .as_array()?
+                        .iter()
+                        .any(|f| f["file_name"] == file)
+                        .then(|| v.clone())
+                })
+            })
+            .collect();
+        checks
+            .into_iter()
+            .filter_map(|h| h.join().ok().flatten())
+            .collect()
+    });
+    out.retain(|v| is_stable(v));
+    Ok(out)
+}
+
+fn mariadb_artifacts(version: &str) -> Result<Vec<Artifact>> {
+    let file = mariadb_file(version)?;
+    let release: serde_json::Value = get_json(&format!("{MARIADB_API}/{version}/"))?;
+    let entry = release["release_data"][version]["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|f| f["file_name"] == file)
+        .ok_or_else(|| anyhow!("no {file} on MariaDB's download site"))?;
+    let (Some(url), Some(sha)) = (
+        entry["file_download_url"].as_str(),
+        entry["checksum"]["sha256sum"].as_str(),
+    ) else {
+        bail!("MariaDB's download site lists no link or checksum for {file}");
+    };
+    Ok(vec![Artifact {
+        // The API's link redirects to a mirror; the sha256 is checked either way.
+        url: url.replacen("http://", "https://", 1),
+        checksum: Checksum::Sha256(sha.to_lowercase()),
+        unpack: if file.ends_with(".zip") {
+            Unpack::Zip { strip: 1 }
+        } else {
+            Unpack::TarGz { strip: 1 }
+        },
+    }])
 }
 
 /// MongoDB's official list of every release and download, with sha256s.
@@ -995,6 +1078,7 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Meilisearch => ("windows", "amd64"),
             Tool::Typesense => bail!("Typesense publishes no Windows build"),
             Tool::Mongodb => ("windows", "x86_64"),
+            Tool::Mariadb => ("windows", "winx64"),
             Tool::Rustfs | Tool::Elasticsearch => ("windows", "x86_64"),
             Tool::Opensearch => ("windows", "x64"),
             Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
@@ -1060,6 +1144,11 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             bail!("OpenSearch publishes no macOS build; Elasticsearch works on macOS")
         }
         Tool::Opensearch => ("linux", if arm { "arm64" } else { "x64" }),
+        Tool::Mariadb if mac => bail!(
+            "MariaDB publishes no macOS build; it is offered on Linux and Windows (MySQL works on macOS)"
+        ),
+        Tool::Mariadb if arm => bail!("MariaDB publishes Linux builds for x86_64 only"),
+        Tool::Mariadb => ("linux", "linux-systemd-x86_64"),
         Tool::Mongodb => (
             if mac { "macos" } else { "linux" },
             match (mac, arm) {
@@ -1309,6 +1398,7 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
             }]
         }
         Tool::Mongodb => mongodb_artifacts(version)?,
+        Tool::Mariadb => mariadb_artifacts(version)?,
         // Built from source here (no official macOS/Linux binaries for these). shortcut: GitHub source archives
         // have no published checksum; HTTPS only. Memcached's own download has a SHA-1.
         Tool::Valkey => vec![Artifact {
