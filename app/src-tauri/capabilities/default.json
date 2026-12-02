@@ -13,6 +13,7 @@
     "dialog:allow-message",
     "dialog:allow-open",
     "opener:allow-open-url",
+    "opener:allow-default-urls",
     "opener:allow-reveal-item-in-dir"
   ]
 }

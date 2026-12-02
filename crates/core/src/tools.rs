@@ -523,6 +523,39 @@ const REDIS_HASHES: &str = "https://raw.githubusercontent.com/redis/redis-hashes
 
 /// Stable versions from a GitHub repo's tags named `<prefix><version>`, reading up to `pages` pages of 100.
 fn gh_tags(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
+    gh_tags_api(repo, prefix, pages).or_else(|api_err| {
+        // The API allows 60 requests an hour per network without a token; the public tags feed has no such
+        // limit and lists the newest tags, which is what the install list shows first anyway.
+        gh_tags_feed(repo, prefix).map_err(|_| api_err)
+    })
+}
+
+/// Tag names from `https://github.com/<repo>/tags.atom` (the newest ten).
+fn gh_tags_feed(repo: &str, prefix: &str) -> Result<Vec<String>> {
+    let feed = get_text(&format!("https://github.com/{repo}/tags.atom"))?;
+    let tags: Vec<String> = feed_titles(&feed)
+        .into_iter()
+        .filter_map(|t| t.strip_prefix(prefix).map(str::to_string))
+        .filter(|v| is_stable(v))
+        .collect();
+    if tags.is_empty() {
+        bail!("no tags in {repo}'s feed");
+    }
+    Ok(tags)
+}
+
+/// The `<title>` of every `<entry>` in an Atom feed.
+fn feed_titles(feed: &str) -> Vec<String> {
+    feed.split("<entry>")
+        .skip(1)
+        .filter_map(|e| {
+            let t = e.split("<title>").nth(1)?.split("</title>").next()?;
+            Some(t.trim().to_string())
+        })
+        .collect()
+}
+
+fn gh_tags_api(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for page in 1..=pages {
         let tags: Vec<GhTag> = get_json(&format!(
@@ -1179,6 +1212,13 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_tag_feed() {
+        let feed = "<feed><title>Tags from mailpit</title><entry><id>1</id><title>v1.34.1</title></entry>\
+                    <entry><title>v1.35.0-beta</title></entry><entry><title>v1.34.0</title></entry></feed>";
+        assert_eq!(feed_titles(feed), ["v1.34.1", "v1.35.0-beta", "v1.34.0"]);
+    }
 
     #[test]
     fn mysql_file_names() {

@@ -6,10 +6,14 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- The Open button next to each site did nothing: the app was not allowed to open web addresses. It opens the site in your browser again.
+- Adding a PHP extension on macOS stopped with "Cannot find pkg-config" and asked you to run `spc doctor`. BocaServ now runs that step itself, and builds in a folder without spaces (spc breaks on "Application Support").
+- Version lists failed with "http status: 403" once GitHub's API limit (60 requests an hour per network) was used up; they now fall back to GitHub's public tags feed.
 - Starting the web server while another program (such as Laravel Valet's nginx) holds port 80 or 443 now says which program it is and how to fix it, instead of Caddy's raw error. Doctor names that program too (it used to say "used by BocaServ" whenever BocaServ's web server was running).
 - The Dashboard refreshes when you come back to the window and every 15 seconds, so tools installed from the terminal and services that stop on their own show up.
 
 ### Updates
+- Installing MySQL, PostgreSQL, Redis or Mailpit also starts it: one click and it is running.
 - MySQL installs in one click like every other tool: BocaServ downloads it from MySQL's own download server (cdn.mysql.com) and checks the MD5 published next to it. Only versions still published there are offered.
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 

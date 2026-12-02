@@ -83,7 +83,7 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     }
     let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
     let list = exts.join(",");
-    let work = paths::home().join("build");
+    let work = build_dir();
     let spc = spc_binary(&work)?;
 
     // Partial reuse of an earlier build (other minor or extension set) breaks linking and sanity checks,
@@ -92,6 +92,9 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
         let _ = fs::remove_dir_all(work.join(d));
     }
     let bin = work.join("buildroot/bin");
+    // spc builds its own helpers (pkg-config, …) into pkgroot; without them the build stops and asks the user to run
+    // `spc doctor`. Do it here so adding an extension never needs a manual step (fast when they already exist).
+    run(&work, &spc, &["doctor", "--auto-fix", "--no-motd"])?;
     run(
         &work,
         &spc,
@@ -173,6 +176,21 @@ pub fn remove(version: &str, names: &[String]) -> Result<String> {
     }
     exts.retain(|e| !names.contains(e));
     rebuild(version, &exts)
+}
+
+/// spc's work folder. spc's own tools break on paths with spaces (macOS's "Application Support"), so it lives in the
+/// user cache folder; an older build folder inside BocaServ's data is moved there once, keeping its downloads.
+fn build_dir() -> PathBuf {
+    let old = paths::home().join("build");
+    let Some(cache) = dirs::cache_dir().filter(|c| !c.to_string_lossy().contains(' ')) else {
+        return old;
+    };
+    let dir = cache.join("bocaserv-build");
+    if !dir.exists() && old.exists() {
+        let _ = fs::create_dir_all(&cache);
+        let _ = fs::rename(&old, &dir);
+    }
+    dir
 }
 
 fn php_dir(version: &str) -> Result<PathBuf> {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, Tool, TOOL_NAMES } from "./api";
+import { api, SERVICES, Tool, TOOL_NAMES } from "./api";
 import { Action, Modal, useLoad } from "./ui";
 
 /** Pick a version of `tool` and install it. */
@@ -13,6 +13,8 @@ export function InstallModal({ tool, installed, action, onClose, onDone }: { too
     onClose();
     action.run(tool, `Installing ${name} ${choice}…${tool === "redis" ? " (may take a minute)" : ""}`, async () => {
       await api.toolInstall(tool, choice);
+      // One click installs and switches on: a service starts right away.
+      if (SERVICES.includes(tool)) await api.serviceStart(tool);
       onDone();
     });
   };
