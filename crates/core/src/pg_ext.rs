@@ -171,6 +171,10 @@ fn build(pg: &Path, work: &Path) -> Result<()> {
     step(&gmp, "make", &["install"])?;
     let install_prefix = format!("-DCMAKE_INSTALL_PREFIX={}", s(&deps));
     let rpath = format!("-DCMAKE_INSTALL_RPATH={origin}");
+    // Linux: the prebuilt PostgreSQL loads its own, older libstdc++ at startup, so the C++ libraries carry theirs
+    // inside, hidden from the rest of the process.
+    let hide_cxx = "-static-libstdc++ -Wl,--exclude-libs,ALL";
+    let cxx_flags = format!("-DCMAKE_SHARED_LINKER_FLAGS={hide_cxx}");
     for (name, extra) in [
         (
             "json-c-",
@@ -197,6 +201,9 @@ fn build(pg: &Path, work: &Path) -> Result<()> {
             &rpath,
         ];
         args.extend(extra);
+        if !mac {
+            args.push(&cxx_flags);
+        }
         step(&d, "cmake", &args)?;
         step(&d, "cmake", &["--build", "build", "-j", &jobs])?;
         step(&d, "cmake", &["--install", "build"])?;
@@ -224,6 +231,13 @@ fn build(pg: &Path, work: &Path) -> Result<()> {
             "PG_SYSROOT={}",
             String::from_utf8(sdk.stdout)?.trim()
         ));
+    } else {
+        // PostGIS links its C++ part (flatgeobuf) with a plain -lstdc++: point it at the static library instead.
+        let out = Command::new("g++")
+            .arg("-print-file-name=libstdc++.a")
+            .output()?;
+        let libstdcxx = String::from_utf8(out.stdout)?.trim().to_string();
+        make_vars.push(format!("FLATGEOBUF_LIB=$(FLATGEOBUF_LIBPATH) {libstdcxx}"));
     }
     let args = [
         format!("--with-pgconfig={}", s(&pg_config)),
@@ -238,7 +252,15 @@ fn build(pg: &Path, work: &Path) -> Result<()> {
         format!("GMP_CFLAGS=-I{}", s(&deps.join("include"))),
         format!("GMP_LIBS={}", s(&deps.join("lib/libgmp.a"))),
         // configure copies LDFLAGS into the makefiles: `\$$` survives make and the shell as a literal `$ORIGIN`.
-        format!("LDFLAGS=-Wl,-rpath,{}", origin.replace('$', "\\$$")),
+        format!(
+            "LDFLAGS=-Wl,-rpath,{}{}",
+            origin.replace('$', "\\$$"),
+            if mac {
+                String::new()
+            } else {
+                format!(" {hide_cxx}")
+            }
+        ),
     ];
     step(
         &postgis,
