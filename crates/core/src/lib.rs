@@ -8,6 +8,7 @@ pub mod db;
 pub mod dns;
 pub mod doctor;
 pub mod env;
+pub mod mcp;
 pub mod monitor;
 pub mod paths;
 pub mod pg_ext;

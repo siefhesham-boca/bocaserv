@@ -37,7 +37,7 @@ pub fn target(dir: &Path, engine: Option<Tool>, database: Option<String>) -> Res
 }
 
 /// `KEY=value` pairs of `<dir>/.env` (quotes removed).
-fn read_env(dir: &Path) -> BTreeMap<String, String> {
+pub(crate) fn read_env(dir: &Path) -> BTreeMap<String, String> {
     fs::read_to_string(dir.join(".env"))
         .unwrap_or_default()
         .lines()

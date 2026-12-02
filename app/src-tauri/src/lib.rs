@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{autopilot, db, doctor, env, php_ext, services, sites, versions, workers};
+use bocaserv_core::{autopilot, db, doctor, env, mcp, php_ext, services, sites, versions, workers};
 
 type Res<T> = Result<T, String>;
 
@@ -297,6 +297,25 @@ async fn autopilot_settings_set(settings: autopilot::Settings) -> Res<()> {
 }
 
 #[tauri::command]
+async fn mcp_list() -> Res<(
+    Vec<mcp::Server>,
+    Vec<mcp::Connected>,
+    std::collections::BTreeMap<String, Vec<String>>,
+)> {
+    blocking(|| Ok((mcp::catalog(), mcp::connected(), mcp::saved_key_names()))).await
+}
+
+#[tauri::command]
+async fn mcp_connect(request: mcp::Request) -> Res<String> {
+    blocking(move || mcp::connect(&request)).await
+}
+
+#[tauri::command]
+async fn mcp_disconnect(name: String, target: String, site: Option<String>) -> Res<()> {
+    blocking(move || mcp::disconnect(&name, &target, site.as_deref())).await
+}
+
+#[tauri::command]
 async fn autopilot_activity(id: String) -> Res<autopilot::Activity> {
     blocking(move || autopilot::activity(&id)).await
 }
@@ -495,6 +514,9 @@ pub fn run() {
             site_queue_action,
             autopilot_settings,
             autopilot_settings_set,
+            mcp_list,
+            mcp_connect,
+            mcp_disconnect,
             autopilot_activity,
             autopilot_tasks,
             autopilot_runs,

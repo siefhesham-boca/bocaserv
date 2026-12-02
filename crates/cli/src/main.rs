@@ -1,8 +1,8 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
 use bocaserv_core::{
-    autopilot, db, dns, doctor, env, pg_ext, php_ext, privileged, services, shims, sites, versions,
-    workers,
+    autopilot, db, dns, doctor, env, mcp, pg_ext, php_ext, privileged, services, shims, sites,
+    versions, workers,
 };
 use clap::{Parser, Subcommand};
 
@@ -117,6 +117,28 @@ enum Command {
         worker: Option<String>,
         /// on or off
         state: Option<String>,
+    },
+    /// MCP servers for Claude Code, Codex and Cursor: `boca mcp` lists them and what is connected where;
+    /// `boca mcp add github --to claude,codex`, `boca mcp add database --to claude --site shop`,
+    /// `boca mcp add laravel-boost --to project --site shop`, `--key BRAVE_API_KEY=…` for servers that need one,
+    /// `boca mcp remove github --from claude` (`--site shop` for a project)
+    Mcp {
+        /// add or remove
+        action: Option<String>,
+        /// The server: its catalog id for add, its connected name for remove
+        id: Option<String>,
+        /// Where to add it: claude, codex, cursor, project (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        to: Vec<String>,
+        /// Where to remove it from
+        #[arg(long)]
+        from: Option<String>,
+        /// A BocaServ site (Laravel Boost, project files, and the project target)
+        #[arg(long)]
+        site: Option<String>,
+        /// NAME=value for a key the server needs (saved for next time)
+        #[arg(long = "key")]
+        keys: Vec<String>,
     },
     /// Work your Linear issues with Claude Code or Codex: `boca autopilot` lists issues and runs;
     /// `boca autopilot queue ENG-12`, `stop ENG-12`, `log ENG-12`, `timemator ENG-12` (settings are in the app)
@@ -582,6 +604,65 @@ fn run(command: Command) -> Result<()> {
             }
             _ => anyhow::bail!(
                 "usage: boca worker <site> [queue|schedule|horizon|reverb on|off | restart]"
+            ),
+        },
+        Command::Mcp {
+            action,
+            id,
+            to,
+            from,
+            site,
+            keys,
+        } => match (action.as_deref(), id) {
+            (None, _) => {
+                let connected = mcp::connected();
+                let mut group = String::new();
+                for s in mcp::catalog() {
+                    if s.group != group {
+                        println!("\n{}", s.group);
+                        group.clone_from(&s.group);
+                    }
+                    println!("  {:<22} {}", s.id, s.about);
+                }
+                println!("\nConnected");
+                for c in &connected {
+                    println!(
+                        "  {:<28} {}{}",
+                        c.name,
+                        c.target,
+                        c.site
+                            .as_ref()
+                            .map(|s| format!(" ({s})"))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+            (Some("add"), Some(id)) => {
+                let keys = keys
+                    .iter()
+                    .map(|k| {
+                        k.split_once('=')
+                            .map(|(a, b)| (a.to_string(), b.to_string()))
+                            .ok_or_else(|| anyhow::anyhow!("--key takes NAME=value"))
+                    })
+                    .collect::<Result<_>>()?;
+                let name = mcp::connect(&mcp::Request {
+                    id,
+                    targets: to,
+                    site: site.unwrap_or_default(),
+                    keys,
+                })?;
+                println!("{name}: connected");
+            }
+            (Some("remove"), Some(name)) => {
+                let from = from.ok_or_else(|| {
+                    anyhow::anyhow!("say where: --from claude, codex, cursor or project")
+                })?;
+                mcp::disconnect(&name, &from, site.as_deref())?;
+                println!("{name}: removed from {from}");
+            }
+            _ => anyhow::bail!(
+                "usage: boca mcp [add <id> --to claude,codex,cursor,project | remove <name> --from <place>]"
             ),
         },
         Command::Autopilot { action, id } => match (action.as_deref(), id.as_deref()) {

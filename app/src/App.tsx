@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import logo from "./logo.svg";
 import { api } from "./api";
-import { BoxIcon, GearIcon, GlobeIcon, GridIcon, PulseIcon, QueueIcon, RackIcon, AutopilotIcon } from "./icons";
+import { BoxIcon, GearIcon, GlobeIcon, GridIcon, PulseIcon, QueueIcon, RackIcon, AutopilotIcon, PlugIcon } from "./icons";
 import Overview from "./pages/Overview";
 import Sites from "./pages/Sites";
 import Services from "./pages/Services";
@@ -12,8 +12,9 @@ import About from "./pages/About";
 import Monitor from "./pages/Monitor";
 import Queues from "./pages/Queues";
 import Autopilot from "./pages/Autopilot";
+import Mcp from "./pages/Mcp";
 
-export type PageKey = "overview" | "services" | "sites" | "versions" | "queues" | "autopilot" | "monitor" | "settings" | "about";
+export type PageKey = "overview" | "services" | "sites" | "versions" | "queues" | "autopilot" | "mcp" | "monitor" | "settings" | "about";
 const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "overview", label: "Overview", icon: <GridIcon /> },
   { key: "services", label: "Services", icon: <RackIcon /> },
@@ -21,6 +22,7 @@ const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "versions", label: "PHP & Node", icon: <BoxIcon /> },
   { key: "queues", label: "Queues", icon: <QueueIcon /> },
   { key: "autopilot", label: "Autopilot", icon: <AutopilotIcon /> },
+  { key: "mcp", label: "MCP servers", icon: <PlugIcon /> },
   { key: "monitor", label: "Monitor", icon: <PulseIcon /> },
   { key: "settings", label: "Settings", icon: <GearIcon /> },
 ];
@@ -83,6 +85,7 @@ function App() {
         {page === "versions" && <Versions />}
         {page === "queues" && <Queues key={tick} />}
         {page === "autopilot" && <Autopilot />}
+        {page === "mcp" && <Mcp />}
         {page === "monitor" && <Monitor />}
         {page === "settings" && <Settings />}
         {page === "about" && <About />}

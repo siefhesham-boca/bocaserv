@@ -202,3 +202,12 @@ export type AutopilotActivity = {
 };
 export const AUTOPILOT_STAGES = ["Reading the issue", "Branch", "Code changes", "Tests", "Commit", "Pull request", "Finished"];
 export const autopilotActivity = (id: string) => invoke<AutopilotActivity>("autopilot_activity", { id });
+
+export type McpServer = { id: string; name: string; group: string; about: string; kind: "remote" | "local" | "database" | "redis" | "files" | "boost"; url: string | null; keys: [string, string][] };
+export type McpConnected = { name: string; target: "claude" | "codex" | "cursor" | "project"; site: string | null };
+export type McpRequest = { id: string; targets: string[]; site: string; keys: Record<string, string> };
+export const mcpApi = {
+  list: () => invoke<[McpServer[], McpConnected[], Record<string, string[]>]>("mcp_list"),
+  connect: (request: McpRequest) => invoke<string>("mcp_connect", { request }),
+  disconnect: (c: McpConnected) => invoke<void>("mcp_disconnect", { name: c.name, target: c.target, site: c.site }),
+};

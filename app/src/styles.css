@@ -367,3 +367,11 @@ html.is-tray, html.is-tray body, html.is-tray #root { background: transparent; h
 .todos li.doing i { border-color: var(--sky); box-shadow: inset 0 0 0 3px var(--card), inset 0 0 0 7px var(--sky); }
 .prose code, .ev code { font: 0.92em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--fill); padding: 1px 5px; border-radius: 4px; }
 .page .banner:not(:has(.grow)) { display: block; font-size: 13px; }
+
+/* MCP connect dialog */
+fieldset.plain { border: 0; margin: 0; padding: 0; gap: 6px; }
+fieldset.plain legend { padding: 0; margin-bottom: 6px; }
+.check-row { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.row-fields { display: flex; gap: 12px; }
+.row-fields .grow { flex: 1; }
+.group > * { min-width: 0; }

@@ -202,7 +202,7 @@ pub struct AiCli {
     pub tokens_24h: u64,
 }
 
-fn which(name: &str) -> Option<PathBuf> {
+pub(crate) fn which(name: &str) -> Option<PathBuf> {
     let home = dirs::home_dir()?;
     let extra = [
         home.join(".local/bin"),

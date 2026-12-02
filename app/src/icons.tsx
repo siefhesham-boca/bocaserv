@@ -52,3 +52,9 @@ export const AutopilotIcon = () => (
     <path d="M8 1.8 9.6 6.4 14.2 8 9.6 9.6 8 14.2 6.4 9.6 1.8 8 6.4 6.4Z" />
   </svg>
 );
+export const PlugIcon = () => (
+  <svg {...base} aria-hidden>
+    <path d="M6 1.8v3M10 1.8v3M4.2 4.8h7.6v2.6a3.8 3.8 0 0 1-7.6 0Z" />
+    <path d="M8 11.2v3" />
+  </svg>
+);
