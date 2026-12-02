@@ -16,6 +16,7 @@ pub mod shims;
 pub mod sites;
 pub mod tools;
 pub mod versions;
+pub mod workers;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

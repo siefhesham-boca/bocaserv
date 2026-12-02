@@ -15,6 +15,16 @@ export default function Versions() {
   const versions = installed?.[tab] ?? [];
   const name = TOOL_NAMES[tab];
 
+  const { data: xdebug, reload: reloadXdebug } = useLoad(
+    async () => Object.fromEntries(await Promise.all((installed?.php ?? []).map(async (v) => [v, await api.phpXdebug(v)] as const))),
+    [installed],
+  );
+  const toggleXdebug = (v: string) => {
+    const [has, on] = xdebug?.[v] ?? [false, false];
+    const msg = on ? `Turning Xdebug off for PHP ${v}…` : has ? `Turning Xdebug on for PHP ${v}…` : `Adding Xdebug to PHP ${v} (a rebuild, several minutes)…`;
+    action.run(v, msg, async () => (await api.phpXdebugSet(v, !on), reload(), reloadXdebug()));
+  };
+
   const remove = async (v: string) => {
     if (await ask(`Remove ${name} ${v}? Projects that use it will switch to another installed version.`, { title: "Remove version", kind: "warning", okLabel: "Remove" }))
       action.run(v, `Removing ${name} ${v}…`, async () => (await api.toolUninstall(tab, v), reload()));
@@ -57,9 +67,19 @@ export default function Versions() {
               <div className="sub">{i === 0 ? "Newest installed" : "Installed"}</div>
             </div>
             {tab === "php" && (
-              <button className="btn sm" onClick={() => setExtFor(v)}>
-                Extensions
-              </button>
+              <>
+                <button
+                  className={`btn sm${xdebug?.[v]?.[1] ? " primary" : ""}`}
+                  title="Step debugging from your IDE on port 9003, for every request and CLI run"
+                  disabled={!!action.busy}
+                  onClick={() => toggleXdebug(v)}
+                >
+                  {xdebug?.[v]?.[1] ? "Xdebug on" : "Xdebug off"}
+                </button>
+                <button className="btn sm" onClick={() => setExtFor(v)}>
+                  Extensions
+                </button>
+              </>
             )}
             <Menu
               label={`More for ${name} ${v}`}

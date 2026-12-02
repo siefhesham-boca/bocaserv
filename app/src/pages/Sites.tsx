@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ask, message, open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
-import { api, EnvChange, Site, Tool } from "../api";
-import { Menu, Modal, Page, Tile, Toast, useAction, useLoad } from "../ui";
+import { api, EnvChange, Site, Tool, Worker } from "../api";
+import { Menu, Modal, Page, StatusPill, Tile, Toast, useAction, useLoad } from "../ui";
 
 const describe = (changes: EnvChange[]) => changes.map((c) => `${c.key}: ${c.old ?? "(not set)"} → ${c.new}`).join("\n");
 // A stable color per site name, from a small palette that works in light and dark.
@@ -15,6 +15,8 @@ export default function Sites({ tick }: { tick: number }) {
   const { data: php } = useLoad(async () => (await api.toolsInstalled()).php, [tick]);
   const action = useAction();
   const [envFor, setEnvFor] = useState<Site | null>(null);
+  const [workersFor, setWorkersFor] = useState<Site | null>(null);
+  const [logsFor, setLogsFor] = useState<Site | null>(null);
   const [addingProxy, setAddingProxy] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -126,6 +128,8 @@ export default function Sites({ tick }: { tick: number }) {
               label={`More for ${s.name}`}
               items={s.driver === "proxy" ? [{ label: "Remove proxy", danger: true, onSelect: () => remove(s) }] : [
                 { label: "Connect database and mail…", onSelect: () => setEnvFor(s) },
+                ...(s.driver === "laravel" ? [{ label: "Workers (queue, scheduler, Horizon, Reverb)…", onSelect: () => setWorkersFor(s) }] : []),
+                { label: "Logs…", onSelect: () => setLogsFor(s) },
                 { label: "Show in folder", onSelect: () => revealItemInDir(s.path) },
                 "divider",
                 { label: "Remove site", danger: true, onSelect: () => remove(s) },
@@ -135,6 +139,8 @@ export default function Sites({ tick }: { tick: number }) {
         ))}
       </div>
       {envFor && <EnvModal site={envFor} onClose={() => setEnvFor(null)} action={action} />}
+      {workersFor && <WorkersModal site={workersFor} onClose={() => setWorkersFor(null)} />}
+      {logsFor && <LogsModal site={logsFor} onClose={() => setLogsFor(null)} />}
       {addingProxy && <ProxyModal onClose={() => setAddingProxy(false)} action={action} onDone={refresh} />}
       {adding && <AddProjectModal dir={adding} onClose={() => setAdding(null)} onAdd={(kind) => link(adding, kind)} />}
       {creating && <NewLaravelModal onClose={() => setCreating(false)} pickFolder={pickFolder} onCreate={newLaravel} />}
@@ -307,6 +313,118 @@ function NewLaravelModal({ onClose, pickFolder, onCreate }: { onClose: () => voi
           </button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+const WORKERS: { key: Worker; label: string; about: string }[] = [
+  { key: "queue", label: "Queue worker", about: "php artisan queue:work: runs queued jobs." },
+  { key: "schedule", label: "Scheduler", about: "php artisan schedule:work: runs scheduled tasks every minute." },
+  { key: "horizon", label: "Horizon", about: "php artisan horizon: Redis queues with a dashboard at /horizon." },
+  { key: "reverb", label: "Reverb", about: "php artisan reverb:start: the WebSocket server for broadcasting." },
+];
+
+/** Laravel background processes that run with the site and stop with it. */
+function WorkersModal({ site, onClose }: { site: Site; onClose: () => void }) {
+  const { data, error, reload } = useLoad(() => api.siteWorkers(site.name), [site.name]);
+  const [busy, setBusy] = useState<Worker | "restart" | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const run = async (key: Worker | "restart", f: () => Promise<void>) => {
+    setBusy(key);
+    setFailed(null);
+    try {
+      await f();
+    } catch (e) {
+      setFailed(String(e));
+    }
+    setBusy(null);
+    reload();
+  };
+  return (
+    <Modal
+      title={`Workers for ${site.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" disabled={!!busy || !data?.some((w) => w.running)} onClick={() => run("restart", () => api.siteWorkersRestart(site.name))}>
+            Restart workers
+          </button>
+          <button className="btn primary" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <p className="muted">They start now and with your sites from then on, using the site's PHP version. Restart them after changing job code.</p>
+      {error && <p className="muted">{error}</p>}
+      {failed && <p className="muted">{failed}</p>}
+      <div className="list">
+        {WORKERS.map(({ key, label, about }) => {
+          const w = data?.find((d) => d.worker === key);
+          return (
+            <label className="list-row" key={key}>
+              <input
+                type="checkbox"
+                checked={!!w?.enabled}
+                disabled={!w?.available || !!busy}
+                onChange={(e) => run(key, () => api.siteWorkerSet(site.name, key, e.target.checked))}
+              />
+              <div className="grow">
+                <div className="title">{label}</div>
+                <div className="sub">{w && !w.available ? (key === "horizon" || key === "reverb" ? `Needs laravel/${key}: composer require laravel/${key}` : "Laravel projects only") : about}</div>
+              </div>
+              {w?.enabled && <StatusPill on={w.running} busy={busy === key} />}
+            </label>
+          );
+        })}
+      </div>
+    </Modal>
+  );
+}
+
+/** The end of a site's logs: the Laravel log, its workers, its PHP version and the web server. */
+function LogsModal({ site, onClose }: { site: Site; onClose: () => void }) {
+  const { data: labels } = useLoad(() => api.siteLogs(site.name), [site.name]);
+  const [picked, setPicked] = useState("");
+  const label = picked || labels?.[0] || "";
+  const [n, setN] = useState(0);
+  const { data: text, error } = useLoad(async () => (label ? api.siteLog(site.name, label) : ""), [label, n]);
+  const pre = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
+  }, [text]);
+  return (
+    <Modal
+      title={`Logs for ${site.name}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" disabled={!label} onClick={() => setN(n + 1)}>
+            Refresh
+          </button>
+          <button className="btn primary" onClick={onClose}>
+            Done
+          </button>
+        </>
+      }
+    >
+      {labels?.length === 0 ? (
+        <p className="muted">No logs yet. They appear once the site, its workers or Laravel write one.</p>
+      ) : (
+        <>
+          <label className="stack">
+            <span className="muted">Log</span>
+            <select value={label} onChange={(e) => setPicked(e.target.value)}>
+              {labels?.map((l) => (
+                <option key={l}>{l}</option>
+              ))}
+            </select>
+          </label>
+          <pre ref={pre} className="env-block log-block">
+            {error ?? (text === "" ? "(empty)" : text)}
+          </pre>
+        </>
+      )}
     </Modal>
   );
 }

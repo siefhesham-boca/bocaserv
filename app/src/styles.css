@@ -219,3 +219,4 @@ input[type="checkbox"] { accent-color: var(--ember); width: 16px; height: 16px; 
   .page, .overlay, .overlay .modal, .toast { animation: none; }
   .nav, .btn, .pill { transition: none; }
 }
+.log-block { max-height: 360px; white-space: pre; font-size: 12px; }

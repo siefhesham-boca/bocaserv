@@ -42,6 +42,8 @@ pub struct Config {
     pub kinds: BTreeMap<String, Driver>,
     /// name -> local URL that <name>.<tld> forwards to (Node apps and other servers): `boca proxy`.
     pub proxies: BTreeMap<String, String>,
+    /// name -> the Laravel background processes it runs with its site (`boca worker on <site> queue`).
+    pub workers: BTreeMap<String, BTreeSet<crate::workers::Worker>>,
 }
 
 impl Default for Config {
@@ -70,6 +72,7 @@ impl Default for Config {
             links: BTreeMap::new(),
             proxies: BTreeMap::new(),
             kinds: BTreeMap::new(),
+            workers: BTreeMap::new(),
         }
     }
 }
@@ -85,7 +88,7 @@ pub fn load() -> Result<Config> {
     }
 }
 
-fn save(cfg: &Config) -> Result<()> {
+pub(crate) fn save(cfg: &Config) -> Result<()> {
     fs::create_dir_all(paths::home())?;
     fs::write(config_file(), toml::to_string(cfg)?)?;
     Ok(())
@@ -448,6 +451,7 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .parse()
                 .context("mailpit-http-port must be a number")?
         }
+        "minio-port" => cfg.minio_port = value.parse().context("minio-port must be a number")?,
         _ => bail!(
             "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port, rustfs-port, elasticsearch-port, opensearch-port, valkey-port, memcached-port, beanstalkd-port, mariadb-port, minio-port)"
         ),
@@ -574,10 +578,12 @@ fn start_php(version: &str, run: &Path) -> Result<()> {
         return Ok(());
     }
     let dir = paths::tool_dir("php").join(version);
+    let ini_dir = crate::php_ext::ini_dir(version);
     if cfg!(windows) {
         // shortcut: one php-cgi process serves one request at a time; fine for local development.
         let child = Command::new(dir.join("php-cgi.exe"))
             .args(["-b", &fastcgi_address(version)])
+            .env("PHP_INI_SCAN_DIR", &ini_dir)
             .env("PHP_FCGI_MAX_REQUESTS", "0")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -593,6 +599,7 @@ fn start_php(version: &str, run: &Path) -> Result<()> {
     let out = Command::new(&fpm)
         .arg("--fpm-config")
         .arg(&conf)
+        .env("PHP_INI_SCAN_DIR", &ini_dir)
         .output()
         .with_context(|| format!("starting {}", fpm.display()))?;
     if !out.status.success() {
@@ -602,6 +609,26 @@ fn start_php(version: &str, run: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Restart PHP `version`'s server so it reads its ini files again (only when the sites are running).
+pub fn restart_php(version: &str) -> Result<()> {
+    let pidfile = run_dir().join(format!("php-{version}.pid"));
+    if !is_running() || !pid_alive(&pidfile) {
+        return Ok(());
+    }
+    if let Ok(pid) = fs::read_to_string(&pidfile) {
+        crate::proc::stop(&pid, Some("QUIT"));
+    }
+    // php-fpm removes its pidfile when it has exited; wait for that before starting the new one.
+    for _ in 0..50 {
+        if !pid_alive(&pidfile) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = fs::remove_file(&pidfile);
+    start_php(version, &run_dir())
 }
 
 /// Start (or update) Caddy and the PHP servers the sites need.
@@ -693,6 +720,7 @@ pub fn start() -> Result<Vec<Site>> {
     for s in sites.iter().filter(|s| s.driver == Driver::Node) {
         start_node(s, &run)?;
     }
+    crate::workers::start_all(&cfg, &sites)?;
 
     // DNS responder for *.<tld>, a detached `__dns` process of this same binary (CLI or app).
     let dns_pid = run.join("dns.pid");
@@ -764,25 +792,47 @@ fn start_node(site: &Site, run: &Path) -> Result<()> {
     if pkg.contains("vite") {
         cmd.args(["--", "--port", &port, "--strictPort", "--host", "127.0.0.1"]);
     }
+    cmd.env("PORT", &port).env("HOST", "127.0.0.1");
+    spawn_group(
+        cmd,
+        &site.path,
+        &pid,
+        &run.join(format!("node-{}.log", site.name)),
+    )
+    .with_context(|| format!("starting {} ({})", site.name, npm.display()))
+}
+
+/// Start `cmd` in `dir` in the background with BocaServ's shims first on PATH, output to `log`, its pid in `pid`.
+/// It gets its own process group, so `stop_group` also stops what it started (node, vite, artisan children, …).
+pub(crate) fn spawn_group(mut cmd: Command, dir: &Path, pid: &Path, log: &Path) -> Result<()> {
     let path = std::env::join_paths([crate::shims::bin_dir()].into_iter().chain(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))?;
-    let log = fs::File::create(run.join(format!("node-{}.log", site.name)))?;
-    cmd.current_dir(&site.path)
-        .env("PORT", &port)
-        .env("HOST", "127.0.0.1")
+    let log = fs::File::create(log)?;
+    cmd.current_dir(dir)
         .env("PATH", path)
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
-    // Its own process group, so stopping it also stops what npm started (node, vite, …).
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let child = cmd
-        .spawn()
-        .with_context(|| format!("starting {} ({})", site.name, npm.display()))?;
-    fs::write(&pid, child.id().to_string())?;
+    let child = cmd.spawn()?;
+    fs::write(pid, child.id().to_string())?;
     Ok(())
+}
+
+/// Stop the process group started by `spawn_group` and remove its pidfile.
+pub(crate) fn stop_group(pidfile: &Path) {
+    if let Ok(pid) = fs::read_to_string(pidfile) {
+        // The whole group on macOS/Linux (taskkill /T does the tree on Windows).
+        let target = if cfg!(windows) {
+            pid.trim().to_string()
+        } else {
+            format!("-{}", pid.trim())
+        };
+        crate::proc::stop(&target, Some("TERM"));
+    }
+    let _ = fs::remove_file(pidfile);
 }
 
 /// Stop Caddy, the DNS responder, every PHP server and every Node app.
@@ -815,17 +865,9 @@ pub fn stop() -> Result<()> {
                 }
                 let _ = fs::remove_file(e.path());
             }
-            if name.starts_with("node-") && name.ends_with(".pid") {
-                if let Ok(pid) = fs::read_to_string(e.path()) {
-                    // The whole group on macOS/Linux (taskkill /T does the tree on Windows).
-                    let target = if cfg!(windows) {
-                        pid.trim().to_string()
-                    } else {
-                        format!("-{}", pid.trim())
-                    };
-                    crate::proc::stop(&target, Some("TERM"));
-                }
-                let _ = fs::remove_file(e.path());
+            if (name.starts_with("node-") || name.starts_with("worker-")) && name.ends_with(".pid")
+            {
+                stop_group(&e.path());
             }
         }
     }

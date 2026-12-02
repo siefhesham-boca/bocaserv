@@ -38,8 +38,8 @@ Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/st
 - [ ] External database servers (point a project at a server BocaServ does not run)
 
 ### Developer features still missing
-- [ ] Queue workers, scheduler, Horizon, Reverb per site (start/stop with the site, logs)
-- [ ] Xdebug on/off per PHP version (modes), SPX profiler
+- [x] Queue workers, scheduler, Horizon, Reverb per site (start/stop with the site, logs)
+- [x] Xdebug on/off per PHP version (SPX profiler still missing)
 - [ ] Dumps / debug window (dump(), dd(), queries, mail, jobs), log viewer, tinker
 - [ ] Database tools: create (+_testing), import/export with progress, snapshots and restore, auto snapshots
 - [ ] Share a site: public tunnel (cloudflared/Expose/ngrok) and LAN share with QR code

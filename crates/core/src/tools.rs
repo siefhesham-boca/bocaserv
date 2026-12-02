@@ -186,7 +186,18 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             os_arch(tool)?;
             gh_tags("rustfs/rustfs", "", 1)?
         }
-        Tool::Elasticsearch => gh_tags("elastic/elasticsearch", "v", 2)?,
+        Tool::Elasticsearch => {
+            let mut tags = gh_tags("elastic/elasticsearch", "v", 2)?;
+            // Elastic's last Intel Mac build is 9.5.4 (9.5.5 and later have none).
+            if platform().os == Os::Macos && platform().arch == "x86_64" {
+                const LAST: &str = "9.5.4";
+                tags.retain(|t| version_key(t) <= version_key(LAST));
+                if tags.is_empty() {
+                    tags.push(LAST.into());
+                }
+            }
+            tags
+        }
         Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
             os_arch(tool)?;
             match tool {
@@ -808,7 +819,7 @@ pub fn install_from_file(tool: Tool, file: &Path) -> Result<String> {
 const REDIS_HASHES: &str = "https://raw.githubusercontent.com/redis/redis-hashes/master/README";
 
 /// Stable versions from a GitHub repo's tags named `<prefix><version>`, reading up to `pages` pages of 100.
-fn gh_tags(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
+pub(crate) fn gh_tags(repo: &str, prefix: &str, pages: u32) -> Result<Vec<String>> {
     gh_tags_api(repo, prefix, pages).or_else(|api_err| {
         // The API allows 60 requests an hour per network without a token; the public tags feed has no such
         // limit and lists the newest tags, which is what the install list shows first anyway.

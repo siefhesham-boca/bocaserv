@@ -142,12 +142,12 @@ jobs:
           # Elasticsearch everywhere; OpenSearch on Linux and Windows (no macOS build)
           $B install elasticsearch && $B config elasticsearch-port 19200 && $B service start elasticsearch
           for i in $(seq 1 120); do curl -sf http://127.0.0.1:19200/ >/dev/null && break; sleep 2; done
-          curl -sf http://127.0.0.1:19200/ | grep -q '"number"'
+          curl -sf http://127.0.0.1:19200/ | grep -q '"number"' || { tail -40 "$BOCASERV_HOME"/run/elasticsearch.log "$BOCASERV_HOME"/data/elasticsearch-*/logs/*.log; false; }
           $B service stop elasticsearch
           if [[ "$RUNNER_OS" != macOS ]]; then
             $B install opensearch && $B config opensearch-port 19210 && $B service start opensearch
             for i in $(seq 1 120); do curl -sf http://127.0.0.1:19210/ >/dev/null && break; sleep 2; done
-            curl -sf http://127.0.0.1:19210/ | grep -q '"number"'
+            curl -sf http://127.0.0.1:19210/ | grep -q '"number"' || { tail -40 "$BOCASERV_HOME"/run/opensearch.log; false; }
             $B service stop opensearch
           fi
           if [[ "$RUNNER_OS" != Windows ]]; then

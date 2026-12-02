@@ -44,7 +44,9 @@ export type Site = {
   /** For proxies: the local server it forwards to. */
   proxy: string | null;
 };
-export type EnvChange = { key: string; old: string | null; new: string };
+export type Worker = "queue" | "schedule" | "horizon" | "reverb";
+export type WorkerStatus = { worker: Worker; available: boolean; enabled: boolean; running: boolean };
+export type EnvChange ={ key: string; old: string | null; new: string };
 export type Config = {
   tld: string;
   http_port: number;
@@ -80,6 +82,13 @@ export const api = {
   siteNewLaravel: (parent: string, name: string) => invoke<EnvChange[]>("site_new_laravel", { parent, name }),
   siteUnlink: (name: string) => invoke<void>("site_unlink", { name }),
   siteProxy: (name: string, target: string) => invoke<string>("site_proxy", { name, target }),
+  phpXdebug: (version: string) => invoke<[boolean, boolean]>("php_xdebug", { version }),
+  phpXdebugSet: (version: string, on: boolean) => invoke<string>("php_xdebug_set", { version, on }),
+  siteWorkers:(name: string) => invoke<WorkerStatus[]>("site_workers", { name }),
+  siteWorkerSet: (name: string, worker: Worker, on: boolean) => invoke<void>("site_worker_set", { name, worker, on }),
+  siteWorkersRestart: (name: string) => invoke<void>("site_workers_restart", { name }),
+  siteLogs: (name: string) => invoke<string[]>("site_logs", { name }),
+  siteLog: (name: string, label: string) => invoke<string>("site_log", { name, label }),
   siteEnv: (path: string, url: string, db: Tool | null, mail: boolean, dryRun: boolean) =>
     invoke<EnvChange[]>("site_env", { path, url, db, mail, dryRun }),
   sitePinPhp: (path: string, spec: string) => invoke<void>("site_pin_php", { path, spec }),

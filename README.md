@@ -135,6 +135,17 @@ boca db < seed.sql                # run a file
 boca db list                      # also: create <name>, drop <name> --yes, dump <name> > backup.sql
 boca install heidisql && boca db heidisql   # open it in HeidiSQL, already connected
 ```
+### Workers, logs and Xdebug
+
+```bash
+boca worker shop                  # queue, schedule, horizon, reverb: on/off and running
+boca worker shop queue on         # php artisan queue:work, started now and with your sites
+boca worker shop restart          # reload workers after changing job code
+boca logs shop                    # end of the Laravel log; --file horizon / "PHP 8.4" / "Web server"
+boca php ext add xdebug --php 8.4 # once (macOS: a rebuild of that PHP; Windows: the PECL DLL)
+boca php xdebug on --php 8.4      # step debugging on port 9003 for sites, CLI and workers; `off` to stop
+```
+
 Ports: `boca config mysql-port|postgres-port|redis-port|mailpit-smtp-port|mailpit-http-port <port>`.
 
 Everything is stored in BocaServ's own folder (`~/Library/Application Support/BocaServ` on macOS,

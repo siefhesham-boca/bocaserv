@@ -208,6 +208,17 @@ pub fn run(name: &str) -> Result<i32> {
     ))?;
     let mut cmd = Command::new(&program);
     cmd.args(&args).env("PATH", path);
+    // Extra ini files BocaServ manages per PHP version (Xdebug on/off).
+    if let Some(v) = program
+        .parent()
+        .filter(|_| matches!(name, "php" | "composer"))
+        .and_then(|d| d.file_name())
+    {
+        cmd.env(
+            "PHP_INI_SCAN_DIR",
+            crate::php_ext::ini_dir(&v.to_string_lossy()),
+        );
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

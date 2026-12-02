@@ -1,7 +1,7 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
 use bocaserv_core::{
-    db, dns, doctor, env, pg_ext, php_ext, privileged, services, shims, sites, versions,
+    db, dns, doctor, env, pg_ext, php_ext, privileged, services, shims, sites, versions, workers,
 };
 use clap::{Parser, Subcommand};
 
@@ -108,6 +108,24 @@ enum Command {
     },
     /// Stop serving a linked site or proxy
     Unlink { name: String },
+    /// Laravel background processes of a site: `boca worker shop queue on`; with no worker, list them;
+    /// `boca worker shop restart` restarts the running ones (queue workers keep old code loaded)
+    Worker {
+        site: String,
+        /// queue, schedule, horizon, reverb, or restart
+        worker: Option<String>,
+        /// on or off
+        state: Option<String>,
+    },
+    /// Print the end of a site's logs (Laravel log, workers, PHP, web server); `--file` picks one by label
+    Logs {
+        site: String,
+        #[arg(long)]
+        file: Option<String>,
+        /// How much to print, in KB
+        #[arg(long, default_value_t = 16)]
+        kb: u64,
+    },
     /// List sites with their URL, type and PHP version
     Sites,
     /// Start (or refresh) the web server and PHP pools
@@ -192,6 +210,14 @@ enum PhpCommand {
     Ext {
         #[command(subcommand)]
         command: ExtCommand,
+    },
+    /// Xdebug step debugging (IDE on port 9003): `boca php xdebug on`; with no state, show it.
+    /// The first time, add it with `boca php ext add xdebug`
+    Xdebug {
+        /// on or off
+        state: Option<String>,
+        #[arg(long)]
+        php: Option<String>,
     },
 }
 
@@ -461,6 +487,49 @@ fn run(command: Command) -> Result<()> {
             sites::unlink(&name)?;
             println!("Unlinked {name}");
         }
+        Command::Worker {
+            site,
+            worker,
+            state,
+        } => match (worker.as_deref(), state.as_deref()) {
+            (None, _) => {
+                for s in workers::status(&site)? {
+                    let what = match (s.available, s.enabled, s.running) {
+                        (false, _, _) => "not available",
+                        (_, true, true) => "on, running",
+                        (_, true, false) => "on, not running",
+                        _ => "off",
+                    };
+                    println!("{:<10} {what}", s.worker.to_string());
+                }
+            }
+            (Some("restart"), None) => {
+                workers::restart(&site)?;
+                println!("Restarted the workers of {site}");
+            }
+            (Some(w), Some(st @ ("on" | "off"))) => {
+                workers::set(&site, w.parse()?, st == "on")?;
+                println!("{w} worker of {site}: {st}");
+            }
+            _ => anyhow::bail!(
+                "usage: boca worker <site> [queue|schedule|horizon|reverb on|off | restart]"
+            ),
+        },
+        Command::Logs { site, file, kb } => {
+            let all = workers::logs(&site)?;
+            let picked: Vec<_> = match &file {
+                Some(f) => all.iter().filter(|(l, _)| l.contains(f.as_str())).collect(),
+                None => all.iter().take(1).collect(),
+            };
+            if picked.is_empty() {
+                let labels: Vec<&str> = all.iter().map(|(l, _)| l.as_str()).collect();
+                anyhow::bail!("no such log for {site}; there are: {}", labels.join(", "));
+            }
+            for (label, path) in picked {
+                println!("==> {label} ({})", path.display());
+                print!("{}", workers::tail(path, kb * 1024)?);
+            }
+        }
         Command::Sites => print_sites()?,
         Command::Start => {
             sites::start()?;
@@ -538,6 +607,24 @@ fn run(command: Command) -> Result<()> {
                 println!("PHP {} ready", php_ext::remove(&v, &names)?);
             }
         },
+        Command::Php {
+            command: PhpCommand::Xdebug { state, php },
+        } => {
+            let v = installed_version(Tool::Php, php)?;
+            match state.as_deref() {
+                None => {}
+                Some(s @ ("on" | "off")) => php_ext::xdebug_set(&v, s == "on")?,
+                Some(other) => anyhow::bail!("'{other}': use on or off"),
+            }
+            println!(
+                "Xdebug for PHP {v}: {}",
+                match php_ext::xdebug(&v) {
+                    (false, _) => "not added (boca php ext add xdebug)",
+                    (true, true) => "on",
+                    (true, false) => "off",
+                }
+            );
+        }
         Command::Postgres {
             command: PgCommand::Ext { command },
         } => match command {

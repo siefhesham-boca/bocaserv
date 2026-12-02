@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{doctor, env, php_ext, services, sites, versions};
+use bocaserv_core::{doctor, env, php_ext, services, sites, versions, workers};
 
 type Res<T> = Result<T, String>;
 
@@ -94,6 +94,28 @@ async fn php_ext_set(version: String, exts: Vec<String>) -> Res<String> {
     blocking(move || php_ext::rebuild(&version, &exts)).await
 }
 
+/// Whether a PHP version has Xdebug, and whether it is on.
+#[tauri::command]
+fn php_xdebug(version: String) -> (bool, bool) {
+    php_ext::xdebug(&version)
+}
+
+/// Turn Xdebug on or off; turning it on adds it first (a rebuild, minutes) if needed. Returns the PHP version,
+/// which a rebuild can move to a newer patch.
+#[tauri::command]
+async fn php_xdebug_set(version: String, on: bool) -> Res<String> {
+    blocking(move || {
+        let v = if on && !php_ext::xdebug(&version).0 {
+            php_ext::add(&version, &["xdebug".into()])?
+        } else {
+            version
+        };
+        php_ext::xdebug_set(&v, on)?;
+        Ok(v)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn sites_list() -> Res<Vec<sites::Site>> {
     blocking(sites::list).await
@@ -161,6 +183,40 @@ async fn site_proxy(name: String, target: String) -> Res<String> {
 #[tauri::command]
 async fn site_unlink(name: String) -> Res<()> {
     blocking(move || sites::unlink(&name)).await
+}
+
+#[tauri::command]
+async fn site_workers(name: String) -> Res<Vec<workers::Status>> {
+    blocking(move || workers::status(&name)).await
+}
+
+#[tauri::command]
+async fn site_worker_set(name: String, worker: workers::Worker, on: bool) -> Res<()> {
+    blocking(move || workers::set(&name, worker, on)).await
+}
+
+#[tauri::command]
+async fn site_workers_restart(name: String) -> Res<()> {
+    blocking(move || workers::restart(&name)).await
+}
+
+/// The labels of a site's logs, newest Laravel log first.
+#[tauri::command]
+async fn site_logs(name: String) -> Res<Vec<String>> {
+    blocking(move || Ok(workers::logs(&name)?.into_iter().map(|(l, _)| l).collect())).await
+}
+
+/// The end of one of a site's logs, picked by label (never an arbitrary path from the window).
+#[tauri::command]
+async fn site_log(name: String, label: String) -> Res<String> {
+    blocking(move || {
+        let (_, path) = workers::logs(&name)?
+            .into_iter()
+            .find(|(l, _)| *l == label)
+            .ok_or_else(|| anyhow::anyhow!("{name} has no log called {label}"))?;
+        workers::tail(&path, 64 * 1024)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -273,12 +329,19 @@ pub fn run() {
             php_ext_installed,
             php_ext_available,
             php_ext_set,
+            php_xdebug,
+            php_xdebug_set,
             sites_list,
             sites_running,
             sites_start,
             sites_stop,
             site_link,
             site_unlink,
+            site_workers,
+            site_worker_set,
+            site_workers_restart,
+            site_logs,
+            site_log,
             site_proxy,
             site_new_laravel,
             service_env,

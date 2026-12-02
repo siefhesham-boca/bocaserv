@@ -254,13 +254,21 @@ pub fn start(tool: Tool) -> Result<()> {
                 let mut init = if cfg!(windows) {
                     Command::new(bin(tool, &v, "mariadb-install-db"))
                 } else {
+                    // mariadb-install-db is a shell script that breaks on spaces in paths: run it from BocaServ's
+                    // folder with paths relative to it.
+                    let home = paths::home();
+                    let rel = |p: &Path| p.strip_prefix(&home).unwrap_or(p).display().to_string();
                     let mut c = Command::new(base.join("scripts/mariadb-install-db"));
-                    c.arg("--no-defaults")
-                        .arg(format!("--basedir={}", base.display()))
+                    c.current_dir(&home)
+                        .arg("--no-defaults")
+                        .arg(format!("--basedir={}", rel(&base)))
+                        .arg(format!("--datadir={}", rel(&data)))
                         .args(["--auth-root-authentication-method=normal", "--skip-test-db"]);
                     c
                 };
-                init.arg(format!("--datadir={}", data.display()));
+                if cfg!(windows) {
+                    init.arg(format!("--datadir={}", data.display()));
+                }
                 check(&mut init, "initializing MariaDB")?;
             }
             let mut cmd = Command::new(bin(tool, &v, "mariadbd"));
@@ -353,11 +361,10 @@ pub fn start(tool: Tool) -> Result<()> {
             fs::create_dir_all(data.join("logs"))?;
             let name = tool.name();
             let base = paths::tool_dir(name).join(&v).join("bin");
-            // Windows starts them through their .bat; the process tree is stopped with taskkill /T.
+            // Windows starts them through their .bat (Rust quotes arguments for cmd itself; a hand-made `cmd /C`
+            // mangles quoted paths with spaces). The process tree is stopped with taskkill /T.
             let mut cmd = if cfg!(windows) {
-                let mut c = Command::new("cmd");
-                c.arg("/C").arg(base.join(format!("{name}.bat")));
-                c
+                Command::new(base.join(format!("{name}.bat")))
             } else {
                 Command::new(base.join(name))
             };

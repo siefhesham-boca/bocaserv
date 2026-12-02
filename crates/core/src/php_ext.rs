@@ -16,6 +16,8 @@ use crate::tools::{self, Tool};
 use crate::{Os, paths, platform};
 
 pub const LIST_FILE: &str = "extensions.json";
+/// Built as a loadable module next to php (macOS), never compiled in.
+const SHARED: [&str; 1] = ["xdebug"];
 const EXT_CATALOGUE: &str =
     "https://raw.githubusercontent.com/crazywhalecc/static-php-cli/main/config/ext.json";
 
@@ -40,11 +42,11 @@ pub fn available() -> Result<Vec<String>> {
     let catalogue: BTreeMap<String, ExtInfo> = tools::get_json(EXT_CATALOGUE)?;
     Ok(catalogue
         .into_iter()
-        .filter(|(_, info)| {
+        .filter(|(name, info)| {
             !matches!(
                 info.support.get(os_key).map(String::as_str),
                 Some("no" | "wip")
-            )
+            ) && !(os_key == "Linux" && SHARED.contains(&name.as_str()))
         })
         .map(|(name, _)| name)
         .collect())
@@ -88,6 +90,24 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
         );
     }
     let list = exts.join(",");
+    // Zend extensions like xdebug can't be compiled in: spc builds them as a .so that the BocaServ ini loads.
+    let (shared, statics): (Vec<&String>, Vec<&String>) =
+        exts.iter().partition(|e| SHARED.contains(&e.as_str()));
+    if !shared.is_empty() && platform().os == Os::Linux {
+        bail!(
+            "xdebug needs a PHP that can load extensions; BocaServ's Linux PHP is fully static, so it can't have xdebug yet"
+        );
+    }
+    let build_list = statics
+        .iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    let shared_list = shared
+        .iter()
+        .map(|s| s.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
     let work = build_dir();
     let spc = spc_binary(&work)?;
 
@@ -100,18 +120,34 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     // spc builds its own helpers (pkg-config, …) into pkgroot; without them the build stops and asks the user to run
     // `spc doctor`. Do it here so adding an extension never needs a manual step (fast when they already exist).
     run(&work, &spc, &["doctor", "--auto-fix", "--no-motd"])?;
-    run(
-        &work,
-        &spc,
-        &[
-            "download",
-            &format!("--with-php={minor}"),
-            &format!("--for-extensions={list}"),
-            "--prefer-pre-built",
-            "--retry=3",
-            "--no-motd",
-        ],
-    )?;
+    // spc keeps a downloaded PHP source and ignores --with-php when one is there, so a different minor would build
+    // the old one: drop it (fails harmlessly when there is none).
+    let _ = run(&work, &spc, &["del-download", "php-src", "--no-motd"]);
+    let mut download = vec![
+        "download".to_string(),
+        format!("--with-php={minor}"),
+        format!("--for-extensions={list}"),
+        "--prefer-pre-built".into(),
+        "--retry=3".into(),
+        "--no-motd".into(),
+    ];
+    if shared.iter().any(|s| *s == "xdebug") {
+        // spc takes Xdebug's newest tag, which can be an alpha: use the newest stable release from xdebug.org.
+        let _ = run(&work, &spc, &["del-download", "xdebug", "--no-motd"]);
+        let mut tags: Vec<String> = tools::gh_tags("xdebug/xdebug", "", 1)?
+            .into_iter()
+            .filter(|t| tools::is_stable(t))
+            .collect();
+        tags.sort_by_key(|t| tools::version_key(t));
+        let v = tags
+            .pop()
+            .ok_or_else(|| anyhow!("no stable Xdebug release found"))?;
+        download.push(format!(
+            "--custom-url=xdebug:https://xdebug.org/files/xdebug-{v}.tgz"
+        ));
+    }
+    let download: Vec<&str> = download.iter().map(String::as_str).collect();
+    run(&work, &spc, &download)?;
     // spc's prebuilt sqlite lacks SQLITE_ENABLE_COLUMN_METADATA, which its own sanity check requires: build it from source.
     if work.join("downloads").read_dir()?.flatten().any(|e| {
         let n = e.file_name().to_string_lossy().to_string();
@@ -130,11 +166,18 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
             ],
         )?;
     }
-    run(
-        &work,
-        &spc,
-        &["build", &list, "--build-cli", "--build-fpm", "--no-motd"],
-    )?;
+    let shared_arg = format!("--build-shared={shared_list}");
+    let mut build = vec![
+        "build",
+        &build_list,
+        "--build-cli",
+        "--build-fpm",
+        "--no-motd",
+    ];
+    if !shared.is_empty() {
+        build.push(&shared_arg);
+    }
+    run(&work, &spc, &build)?;
 
     let out = Command::new(bin.join("php"))
         .args(["-r", "echo PHP_VERSION;"])
@@ -149,6 +192,11 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     fs::create_dir_all(&staging)?;
     for f in ["php", "php-fpm"] {
         fs::copy(bin.join(f), staging.join(f))?;
+    }
+    for s in &shared {
+        let so = work.join("buildroot/modules").join(format!("{s}.so"));
+        fs::copy(&so, staging.join(format!("{s}.so")))
+            .with_context(|| format!("spc did not build {}", so.display()))?;
     }
     fs::write(staging.join(LIST_FILE), serde_json::to_string_pretty(exts)?)?;
     swap_in(&staging, &paths::tool_dir("php").join(&built))?;
@@ -181,6 +229,58 @@ pub fn remove(version: &str, names: &[String]) -> Result<String> {
     }
     exts.retain(|e| !names.contains(e));
     rebuild(version, &exts)
+}
+
+// ---- Xdebug ----
+
+/// The folder of extra .ini files for PHP `version` (PHP_INI_SCAN_DIR for its CLI, shims and FPM/CGI).
+pub fn ini_dir(version: &str) -> PathBuf {
+    paths::home().join("php-ini").join(version)
+}
+
+/// Whether PHP `version` has Xdebug, and whether it is on.
+pub fn xdebug(version: &str) -> (bool, bool) {
+    let dir = paths::tool_dir("php").join(version);
+    let has = if cfg!(windows) {
+        dir.join("ext/php_xdebug.dll").is_file()
+            && installed(version).is_ok_and(|e| e.iter().any(|x| x == "xdebug"))
+    } else {
+        dir.join("xdebug.so").is_file()
+    };
+    let ini = fs::read_to_string(ini_dir(version).join("xdebug.ini")).unwrap_or_default();
+    (has, has && ini.contains("xdebug.mode=debug"))
+}
+
+/// Turn Xdebug on (step debugging on every request and CLI run, connecting to an IDE on port 9003) or off, then
+/// restart that version's PHP server if the sites are running.
+pub fn xdebug_set(version: &str, on: bool) -> Result<()> {
+    if on && !xdebug(version).0 {
+        bail!("PHP {version} doesn't have Xdebug yet: add the xdebug extension first");
+    }
+    let dir = ini_dir(version);
+    fs::create_dir_all(&dir)?;
+    // Windows' php.ini loads the DLL already (windows_write_ini); elsewhere this file is the only thing that loads it,
+    // so off removes the module completely.
+    let load = if cfg!(windows) {
+        String::new()
+    } else {
+        let so = paths::tool_dir("php").join(version).join("xdebug.so");
+        format!("zend_extension=\"{}\"\n", so.display())
+    };
+    let ini = match (on, cfg!(windows)) {
+        (true, _) => format!(
+            "; Written by BocaServ (Xdebug on)\n{load}xdebug.mode=debug,develop\nxdebug.start_with_request=yes\nxdebug.client_host=127.0.0.1\nxdebug.client_port=9003\nxdebug.log_level=0\n"
+        ),
+        (false, true) => "; Written by BocaServ (Xdebug off)\nxdebug.mode=off\n".into(),
+        (false, false) => String::new(),
+    };
+    let file = dir.join("xdebug.ini");
+    if ini.is_empty() {
+        let _ = fs::remove_file(&file);
+    } else {
+        fs::write(&file, ini)?;
+    }
+    crate::sites::restart_php(version)
 }
 
 /// spc's work folder. spc's own tools break on paths with spaces (macOS's "Application Support"), so it lives in the
