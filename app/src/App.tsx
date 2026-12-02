@@ -2,16 +2,18 @@ import { ReactNode, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import logo from "./logo.svg";
 import { api } from "./api";
-import { BoxIcon, GearIcon, GlobeIcon, RackIcon } from "./icons";
+import { BoxIcon, GearIcon, GlobeIcon, GridIcon, RackIcon } from "./icons";
 import Dashboard from "./pages/Dashboard";
 import Sites from "./pages/Sites";
+import Marketplace from "./pages/Marketplace";
 import Versions from "./pages/Versions";
 import Settings from "./pages/Settings";
 
-export type PageKey = "dashboard" | "sites" | "versions" | "settings";
+export type PageKey = "dashboard" | "sites" | "marketplace" | "versions" | "settings";
 const NAV: { key: PageKey; label: string; icon: ReactNode }[] = [
   { key: "dashboard", label: "Dashboard", icon: <RackIcon /> },
   { key: "sites", label: "Sites", icon: <GlobeIcon /> },
+  { key: "marketplace", label: "Marketplace", icon: <GridIcon /> },
   { key: "versions", label: "PHP & Node", icon: <BoxIcon /> },
   { key: "settings", label: "Settings", icon: <GearIcon /> },
 ];
@@ -63,6 +65,7 @@ function App() {
       <main>
         {page === "dashboard" && <Dashboard tick={tick} go={setPage} />}
         {page === "sites" && <Sites tick={tick} />}
+        {page === "marketplace" && <Marketplace tick={tick} />}
         {page === "versions" && <Versions />}
         {page === "settings" && <Settings />}
       </main>

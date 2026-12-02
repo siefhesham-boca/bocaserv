@@ -186,3 +186,7 @@ input[type="checkbox"] { accent-color: var(--ember); width: 16px; height: 16px; 
 .field { display: grid; grid-template-columns: 1fr 120px; gap: 4px 16px; align-items: center; }
 .field input { text-align: right; }
 .field small { color: var(--ink-2); grid-column: 1; }
+
+/* Marketplace sections */
+.section-title { font-size: 15px; font-weight: 600; margin: 6px 0 0; }
+.page > section.stack + section.stack { margin-top: 24px; }
