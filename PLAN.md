@@ -23,3 +23,31 @@ Each phase ends with something that runs and a test. macOS first; Linux and Wind
 ## Open decisions
 
 Decided: PHP on macOS/Linux comes from static-php-cli prebuilt binaries; MIT licence; repo at github.com/siefhesham-boca/bocaserv.
+
+## Phase 14: Herd / Lerd parity (from lerd.sh docs, 2026-12-02)
+
+Done so far: Marketplace with 21 tools (MySQL, MariaDB, PostgreSQL+PostGIS, MongoDB, Redis, Valkey, Memcached,
+Beanstalkd, Meilisearch, Typesense, Elasticsearch, OpenSearch, MinIO, RustFS, Mailpit, PHP, Node, Bun, Composer,
+Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/static sites, proxies, isolate, About.
+
+### Services still missing
+- [ ] Admin UIs: phpMyAdmin, pgAdmin, Adminer, Mongo Express, RedisInsight, Elasticvue, Typesense Dashboard, OpenSearch Dashboards
+- [ ] PostgreSQL extensions: pgvector, TimescaleDB (next to PostGIS)
+- [ ] Reverb (Laravel WebSockets, run per project) / Soketi
+- [ ] RabbitMQ (needs Erlang), Kafka (+Kafbat UI), ClickHouse, Solr, Mercure, Gotenberg, LocalStack, Selenium, Stripe Mock, SpamAssassin, Dragonfly
+- [ ] External database servers (point a project at a server BocaServ does not run)
+
+### Developer features still missing
+- [ ] Queue workers, scheduler, Horizon, Reverb per site (start/stop with the site, logs)
+- [ ] Xdebug on/off per PHP version (modes), SPX profiler
+- [ ] Dumps / debug window (dump(), dd(), queries, mail, jobs), log viewer, tinker
+- [ ] Database tools: create (+_testing), import/export with progress, snapshots and restore, auto snapshots
+- [ ] Share a site: public tunnel (cloudflared/Expose/ngrok) and LAN share with QR code
+- [ ] New project for more frameworks (Symfony, WordPress, Statamic, …) and `setup` (composer, npm, env, key, migrate)
+- [ ] Framework detection beyond Laravel (Symfony, WordPress, Drupal, …), per-site nginx/Caddy overrides, extra domains
+- [ ] Git worktrees with their own domain and database
+- [ ] .env tools: restore, check against .env.example, secrets providers
+- [ ] php.ini editor per version, ODBC/ionCube, IDE support
+- [ ] Idle suspend of workers and services; pause a site
+- [ ] Site doctor, cleanup, update/rollback of BocaServ itself, bug report
+- [ ] MCP server for AI tools, TUI, command palette, themes, languages
