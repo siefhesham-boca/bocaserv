@@ -15,14 +15,25 @@ const SECTIONS: { title: string; tools: { tool: Tool; about: string }[] }[] = [
   },
   {
     title: "Cache and queues",
-    tools: [{ tool: "redis", about: "Cache, sessions and queues for Laravel (Horizon, rate limits)." }],
+    tools: [
+      { tool: "redis", about: "Cache, sessions and queues for Laravel (Horizon, rate limits)." },
+      { tool: "valkey", about: "The open-source Redis, a drop-in replacement (macOS and Linux)." },
+      { tool: "memcached", about: "Simple in-memory cache for Laravel's memcached store (macOS and Linux)." },
+      { tool: "beanstalkd", about: "Lightweight work queue for Laravel's beanstalkd driver (macOS and Linux)." },
+    ],
   },
   {
     title: "Search",
     tools: [
       { tool: "meilisearch", about: "Fast, typo-tolerant search for Laravel Scout." },
       { tool: "typesense", about: "Search engine for Laravel Scout (macOS and Linux)." },
+      { tool: "elasticsearch", about: "Full-text search and analytics; its own Java is included." },
+      { tool: "opensearch", about: "The open-source Elasticsearch fork (Linux and Windows)." },
     ],
+  },
+  {
+    title: "Storage",
+    tools: [{ tool: "rustfs", about: "S3-compatible file storage for Laravel's s3 disk, with a web console." }],
   },
   {
     title: "Mail",

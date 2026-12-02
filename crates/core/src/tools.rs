@@ -30,10 +30,16 @@ pub enum Tool {
     Meilisearch,
     Typesense,
     Mongodb,
+    Rustfs,
+    Elasticsearch,
+    Opensearch,
+    Valkey,
+    Memcached,
+    Beanstalkd,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 13] = [
+    pub const ALL: [Tool; 19] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -47,6 +53,12 @@ impl Tool {
         Tool::Meilisearch,
         Tool::Typesense,
         Tool::Mongodb,
+        Tool::Rustfs,
+        Tool::Elasticsearch,
+        Tool::Opensearch,
+        Tool::Valkey,
+        Tool::Memcached,
+        Tool::Beanstalkd,
     ];
 
     pub fn name(self) -> &'static str {
@@ -64,6 +76,12 @@ impl Tool {
             Tool::Meilisearch => "meilisearch",
             Tool::Typesense => "typesense",
             Tool::Mongodb => "mongodb",
+            Tool::Rustfs => "rustfs",
+            Tool::Elasticsearch => "elasticsearch",
+            Tool::Opensearch => "opensearch",
+            Tool::Valkey => "valkey",
+            Tool::Memcached => "memcached",
+            Tool::Beanstalkd => "beanstalkd",
         }
     }
 
@@ -83,6 +101,12 @@ impl Tool {
             Tool::Meilisearch => "Meilisearch",
             Tool::Typesense => "Typesense",
             Tool::Mongodb => "MongoDB",
+            Tool::Rustfs => "RustFS",
+            Tool::Elasticsearch => "Elasticsearch",
+            Tool::Opensearch => "OpenSearch",
+            Tool::Valkey => "Valkey",
+            Tool::Memcached => "Memcached",
+            Tool::Beanstalkd => "Beanstalkd",
         }
     }
 }
@@ -144,6 +168,23 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
         Tool::Bun => gh_tags("oven-sh/bun", "bun-v", 2)?,
         Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
         Tool::Mongodb => mongodb_versions()?,
+        Tool::Rustfs => {
+            os_arch(tool)?;
+            gh_tags("rustfs/rustfs", "", 1)?
+        }
+        Tool::Elasticsearch => gh_tags("elastic/elasticsearch", "v", 2)?,
+        Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
+            os_arch(tool)?;
+            match tool {
+                Tool::Valkey => gh_tags("valkey-io/valkey", "", 1)?,
+                Tool::Memcached => gh_tags("memcached/memcached", "", 1)?,
+                _ => gh_tags("beanstalkd/beanstalkd", "v", 1)?,
+            }
+        }
+        Tool::Opensearch => {
+            os_arch(tool)?;
+            gh_tags("opensearch-project/OpenSearch", "", 1)?
+        }
         Tool::Typesense => {
             os_arch(tool)?;
             gh_tags("typesense/typesense", "v", 1)?
@@ -256,6 +297,11 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
             match &a.checksum {
                 Checksum::Sha256(want) => verify(&a.url, want, &sha256)?,
                 Checksum::Sha512(want) => verify(&a.url, want, &sha512)?,
+                Checksum::Sha1(want) => {
+                    let mut h = sha1::Sha1::new();
+                    io::copy(&mut File::open(&file)?, &mut h)?;
+                    verify(&a.url, want, &hex::encode(h.finalize()))?
+                }
                 Checksum::None => {}
             }
             match a.unpack {
@@ -271,6 +317,7 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
                 }
                 Unpack::Source => build_redis(&file, &staging)?,
                 Unpack::PostgresSource => build_postgres(&file, &staging)?,
+                Unpack::Build => build_source(tool, &file, &staging)?,
                 Unpack::MacZip => unzip_mac(&file, &staging)?,
                 Unpack::Zip { strip } => extract_zip(&file, &staging, strip)?,
             }
@@ -357,6 +404,8 @@ const PHP_BASE: &str = "https://dl.static-php.dev/static-php-cli/common";
 enum Checksum {
     Sha256(String),
     Sha512(String),
+    /// Memcached publishes only a SHA-1.
+    Sha1(String),
     None,
 }
 
@@ -367,6 +416,8 @@ enum Unpack {
     File(&'static str),
     /// Redis source: compiled on this machine (no official binaries exist).
     Source,
+    /// Valkey, Memcached or Beanstalkd source: compiled on this machine (`build_source`).
+    Build,
     /// PostgreSQL source: compiled on Linux systems too old for the prebuilt binaries.
     PostgresSource,
     /// A macOS .zip holding an .app bundle (extracted with the system's ditto).
@@ -769,6 +820,106 @@ fn build_postgres(archive: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Run one build step in `dir`; on failure, the last lines of its output.
+fn build_step(dir: &Path, program: &str, args: &[&str], what: &str) -> Result<()> {
+    let out = std::process::Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .with_context(|| {
+            format!("building {what} (needs Xcode command line tools / build-essential)")
+        })?;
+    if !out.status.success() {
+        let err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let tail: Vec<&str> = err.lines().rev().take(15).collect();
+        bail!(
+            "building {what} failed at `{program} {}`:\n{}",
+            args.join(" "),
+            tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+        );
+    }
+    Ok(())
+}
+
+const LIBEVENT_URL: &str = "https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz";
+const LIBEVENT_SHA256: &str = "92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb";
+
+/// Build Valkey, Memcached or Beanstalkd from `archive` in the system temp folder (their makefiles break on paths
+/// with spaces) and keep only their programs in `dest/bin`.
+fn build_source(tool: Tool, archive: &Path, dest: &Path) -> Result<()> {
+    let src = std::env::temp_dir().join(format!("bocaserv-{}-{}", tool.name(), std::process::id()));
+    let _ = fs::remove_dir_all(&src);
+    let result = (|| -> Result<Vec<PathBuf>> {
+        extract_tar_gz(archive, &src, 1)?;
+        let jobs = std::thread::available_parallelism()
+            .map_or(4, |n| n.get())
+            .to_string();
+        let what = tool.label();
+        Ok(match tool {
+            Tool::Valkey => {
+                // Only the server and CLI, without TLS: like Redis, nothing else to install.
+                let args = [
+                    "-C",
+                    "src",
+                    "-j",
+                    &jobs,
+                    "BUILD_TLS=no",
+                    "MALLOC=libc",
+                    "valkey-server",
+                    "valkey-cli",
+                ];
+                build_step(&src, "make", &args, what)?;
+                vec![src.join("src/valkey-server"), src.join("src/valkey-cli")]
+            }
+            Tool::Beanstalkd => {
+                build_step(&src, "make", &["-j", &jobs], what)?;
+                vec![src.join("beanstalkd")]
+            }
+            Tool::Memcached => {
+                // Memcached needs libevent: build it as a static library first, so memcached depends on nothing.
+                let ev_src = src.join("libevent-src");
+                let ev = src.join("libevent");
+                let tgz = src.join("libevent.tar.gz");
+                let (sha256, _) = download(LIBEVENT_URL, &tgz)?;
+                verify(LIBEVENT_URL, LIBEVENT_SHA256, &sha256)?;
+                extract_tar_gz(&tgz, &ev_src, 1)?;
+                let prefix = format!("--prefix={}", ev.display());
+                let conf = [
+                    prefix.as_str(),
+                    "--disable-shared",
+                    "--enable-static",
+                    "--disable-openssl",
+                ];
+                build_step(&ev_src, "./configure", &conf, "libevent")?;
+                build_step(&ev_src, "make", &["-j", &jobs, "install"], "libevent")?;
+                let with = format!("--with-libevent={}", ev.display());
+                // macOS 26 dropped a constant memcached's optional macOS sandbox code uses; build without that part.
+                build_step(&src, "./configure", &[with.as_str(), "ac_cv_func_sandbox_init=no"], what)?;
+                build_step(&src, "make", &["-j", &jobs], what)?;
+                vec![src.join("memcached")]
+            }
+            _ => bail!("{what} is not built from source"),
+        })
+    })();
+    let bins = match result {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&src);
+            return Err(e);
+        }
+    };
+    fs::create_dir_all(dest.join("bin"))?;
+    for b in &bins {
+        fs::copy(b, dest.join("bin").join(b.file_name().unwrap_or_default()))?;
+    }
+    let _ = fs::remove_dir_all(&src);
+    Ok(())
+}
+
 fn build_redis(archive: &Path, dest: &Path) -> Result<()> {
     // Redis's Makefiles break on paths with spaces (the macOS data folder has one), so build in the system temp folder.
     let src = std::env::temp_dir().join(format!("bocaserv-redis-{}", std::process::id()));
@@ -839,6 +990,14 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Meilisearch => ("windows", "amd64"),
             Tool::Typesense => bail!("Typesense publishes no Windows build"),
             Tool::Mongodb => ("windows", "x86_64"),
+            Tool::Rustfs | Tool::Elasticsearch => ("windows", "x86_64"),
+            Tool::Opensearch => ("windows", "x64"),
+            Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
+                bail!(
+                    "{} has no Windows build; it is offered on macOS and Linux",
+                    tool.label()
+                )
+            }
             Tool::Postgres => ("pc-windows-msvc", if arm { "aarch64" } else { "x86_64" }),
             Tool::Mysql => ("winx64", "x64"),
             Tool::Heidisql => ("win64", "x64"),
@@ -866,7 +1025,9 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             if mac { "mac" } else { "linux" },
             if arm { "arm64" } else { "amd64" },
         ),
-        Tool::Composer | Tool::Redis => ("", ""),
+        Tool::Composer | Tool::Redis | Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
+            ("", "")
+        }
         Tool::Heidisql => {
             if !(mac && arm) {
                 // shortcut: HeidiSQL ships macOS for arm64 only; Linux builds come with the Linux phase.
@@ -874,6 +1035,26 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             }
             ("macos", "arm64")
         }
+        Tool::Rustfs if mac && !arm => {
+            bail!("RustFS publishes macOS builds for Apple Silicon only")
+        }
+        // The musl build is fully static, so it runs on any Linux whatever its glibc.
+        Tool::Rustfs => (
+            if mac { "macos" } else { "linux" },
+            match (mac, arm) {
+                (true, _) => "aarch64",
+                (false, true) => "aarch64-musl",
+                (false, false) => "x86_64-musl",
+            },
+        ),
+        Tool::Elasticsearch => (
+            if mac { "darwin" } else { "linux" },
+            if arm { "aarch64" } else { "x86_64" },
+        ),
+        Tool::Opensearch if mac => {
+            bail!("OpenSearch publishes no macOS build; Elasticsearch works on macOS")
+        }
+        Tool::Opensearch => ("linux", if arm { "arm64" } else { "x64" }),
         Tool::Mongodb => (
             if mac { "macos" } else { "linux" },
             match (mac, arm) {
@@ -1123,6 +1304,74 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
             }]
         }
         Tool::Mongodb => mongodb_artifacts(version)?,
+        // Built from source here (no official macOS/Linux binaries for these). shortcut: GitHub source archives
+        // have no published checksum; HTTPS only. Memcached's own download has a SHA-1.
+        Tool::Valkey => vec![Artifact {
+            url: format!("https://github.com/valkey-io/valkey/archive/refs/tags/{version}.tar.gz"),
+            checksum: Checksum::None,
+            unpack: Unpack::Build,
+        }],
+        Tool::Beanstalkd => vec![Artifact {
+            url: format!(
+                "https://github.com/beanstalkd/beanstalkd/archive/refs/tags/v{version}.tar.gz"
+            ),
+            checksum: Checksum::None,
+            unpack: Unpack::Build,
+        }],
+        Tool::Memcached => {
+            let url = format!("https://memcached.org/files/memcached-{version}.tar.gz");
+            let sum = get_text(&format!("{url}.sha1"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha1(
+                    sum.split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_lowercase(),
+                ),
+                url,
+                unpack: Unpack::Build,
+            }]
+        }
+        // RustFS (S3-compatible storage, what Lerd uses instead of MinIO): zip + the release's SHA256SUMS.
+        Tool::Rustfs => {
+            let base = format!("https://github.com/rustfs/rustfs/releases/download/{version}");
+            let file = format!("rustfs-{os}-{arch}-v{version}.zip");
+            let sums = get_text(&format!("{base}/SHA256SUMS"))?;
+            vec![Artifact {
+                checksum: Checksum::Sha256(checksum_for(&sums, &file)?),
+                url: format!("{base}/{file}"),
+                unpack: Unpack::Zip { strip: 0 },
+            }]
+        }
+        // Elasticsearch and OpenSearch: official archives (with their own Java) and a .sha512 next to each.
+        Tool::Elasticsearch | Tool::Opensearch => {
+            let windows = platform().os == Os::Windows;
+            let ext = if windows { "zip" } else { "tar.gz" };
+            let url = if tool == Tool::Elasticsearch {
+                format!(
+                    "https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-{version}-{os}-{arch}.{ext}"
+                )
+            } else {
+                format!(
+                    "https://artifacts.opensearch.org/releases/bundle/opensearch/{version}/opensearch-{version}-{os}-{arch}.{ext}"
+                )
+            };
+            let sum = get_text(&format!("{url}.sha512"))?;
+            let sha = sum
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_lowercase();
+            vec![Artifact {
+                checksum: Checksum::Sha512(sha),
+                url,
+                unpack: if windows {
+                    Unpack::Zip { strip: 1 }
+                } else {
+                    Unpack::TarGz { strip: 1 }
+                },
+            }]
+        }
         // shortcut: Typesense publishes no checksum outside the archive; HTTPS from dl.typesense.org only.
         Tool::Typesense => vec![Artifact {
             url: format!(

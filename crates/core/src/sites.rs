@@ -26,6 +26,12 @@ pub struct Config {
     pub meilisearch_port: u16,
     pub typesense_port: u16,
     pub mongodb_port: u16,
+    pub rustfs_port: u16,
+    pub elasticsearch_port: u16,
+    pub opensearch_port: u16,
+    pub valkey_port: u16,
+    pub memcached_port: u16,
+    pub beanstalkd_port: u16,
     /// Every subfolder of a parked folder is a site.
     pub parked: Vec<PathBuf>,
     /// name -> folder
@@ -50,6 +56,12 @@ impl Default for Config {
             meilisearch_port: 7700,
             typesense_port: 8108,
             mongodb_port: 27017,
+            rustfs_port: 9950,
+            elasticsearch_port: 9200,
+            opensearch_port: 9210,
+            valkey_port: 6380,
+            memcached_port: 11211,
+            beanstalkd_port: 11300,
             parked: vec![],
             links: BTreeMap::new(),
             proxies: BTreeMap::new(),
@@ -399,6 +411,22 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .parse()
                 .context("mailpit-smtp-port must be a number")?
         }
+        "rustfs-port" => cfg.rustfs_port = value.parse().context("rustfs-port must be a number")?,
+        "valkey-port" => cfg.valkey_port = value.parse().context("valkey-port must be a number")?,
+        "memcached-port" => {
+            cfg.memcached_port = value.parse().context("memcached-port must be a number")?
+        }
+        "beanstalkd-port" => {
+            cfg.beanstalkd_port = value.parse().context("beanstalkd-port must be a number")?
+        }
+        "elasticsearch-port" => {
+            cfg.elasticsearch_port = value
+                .parse()
+                .context("elasticsearch-port must be a number")?
+        }
+        "opensearch-port" => {
+            cfg.opensearch_port = value.parse().context("opensearch-port must be a number")?
+        }
         "mongodb-port" => {
             cfg.mongodb_port = value.parse().context("mongodb-port must be a number")?
         }
@@ -414,7 +442,7 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .context("mailpit-http-port must be a number")?
         }
         _ => bail!(
-            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port)"
+            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port, rustfs-port, elasticsearch-port, opensearch-port, valkey-port, memcached-port, beanstalkd-port)"
         ),
     }
     save(&cfg)?;

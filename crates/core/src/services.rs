@@ -16,8 +16,10 @@ use crate::{paths, versions};
 
 /// The API key the local Typesense runs with.
 pub const TYPESENSE_KEY: &str = "bocaserv";
+/// The access and secret key of the local RustFS.
+pub const RUSTFS_KEYS: (&str, &str) = ("bocaserv", "bocaserv-secret");
 
-pub const SERVICES: [Tool; 7] = [
+pub const SERVICES: [Tool; 13] = [
     Tool::Mysql,
     Tool::Postgres,
     Tool::Redis,
@@ -25,6 +27,12 @@ pub const SERVICES: [Tool; 7] = [
     Tool::Meilisearch,
     Tool::Typesense,
     Tool::Mongodb,
+    Tool::Rustfs,
+    Tool::Elasticsearch,
+    Tool::Opensearch,
+    Tool::Valkey,
+    Tool::Memcached,
+    Tool::Beanstalkd,
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +55,12 @@ pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
         Tool::Meilisearch => cfg.meilisearch_port,
         Tool::Typesense => cfg.typesense_port,
         Tool::Mongodb => cfg.mongodb_port,
+        Tool::Rustfs => cfg.rustfs_port,
+        Tool::Elasticsearch => cfg.elasticsearch_port,
+        Tool::Opensearch => cfg.opensearch_port,
+        Tool::Valkey => cfg.valkey_port,
+        Tool::Memcached => cfg.memcached_port,
+        Tool::Beanstalkd => cfg.beanstalkd_port,
         _ => 0,
     }
 }
@@ -70,7 +84,9 @@ fn data_dir(tool: Tool, version: &str) -> PathBuf {
 pub(crate) fn bin(tool: Tool, version: &str, name: &str) -> PathBuf {
     let dir = paths::tool_dir(tool.name()).join(version);
     match tool {
-        Tool::Mailpit | Tool::Meilisearch | Tool::Typesense => dir.join(crate::proc::exe(name)),
+        Tool::Mailpit | Tool::Meilisearch | Tool::Typesense | Tool::Rustfs => {
+            dir.join(crate::proc::exe(name))
+        }
         // The Windows Redis zip is flat.
         Tool::Redis if cfg!(windows) => dir.join(crate::proc::exe(name)),
         _ => dir.join("bin").join(crate::proc::exe(name)),
@@ -89,6 +105,7 @@ pub fn status() -> Result<Vec<Status>> {
             url: match tool {
                 Tool::Mailpit => Some(format!("http://127.0.0.1:{}", cfg.mailpit_http_port)),
                 Tool::Meilisearch => Some(format!("http://127.0.0.1:{}", cfg.meilisearch_port)),
+                Tool::Rustfs => Some(format!("http://127.0.0.1:{}", cfg.rustfs_port + 1)),
                 _ => None,
             },
         })
@@ -223,6 +240,95 @@ pub fn start(tool: Tool) -> Result<()> {
                 "starting Redis",
             )?;
             wait_for(&pid)?;
+        }
+        Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
+            fs::create_dir_all(&data)?;
+            let p = port.to_string();
+            let mut cmd = match tool {
+                Tool::Valkey => {
+                    let mut c = Command::new(bin(tool, &v, "valkey-server"));
+                    c.args(["--port", &p, "--bind", "127.0.0.1"])
+                        .arg("--dir")
+                        .arg(&data);
+                    c
+                }
+                Tool::Memcached => {
+                    let mut c = Command::new(bin(tool, &v, "memcached"));
+                    // 64 MB of cache, TCP only.
+                    c.args(["-l", "127.0.0.1", "-p", &p, "-U", "0", "-m", "64"]);
+                    c
+                }
+                _ => {
+                    let mut c = Command::new(bin(tool, &v, "beanstalkd"));
+                    c.args(["-l", "127.0.0.1", "-p", &p, "-b"]).arg(&data);
+                    c
+                }
+            };
+            let child = cmd
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .with_context(|| format!("starting {}", tool.label()))?;
+            fs::write(&pid, child.id().to_string())?;
+        }
+        Tool::Rustfs => {
+            fs::create_dir_all(&data)?;
+            // Local S3: fixed development keys (shown on its card), web console on the next port.
+            let child = Command::new(bin(tool, &v, "rustfs"))
+                .arg("server")
+                // RustFS splits its volume list on spaces ("Application Support"), so run it inside the folder.
+                .current_dir(&data)
+                .arg("./")
+                .args(["--address", &format!("127.0.0.1:{port}")])
+                .args(["--access-key", RUSTFS_KEYS.0, "--secret-key", RUSTFS_KEYS.1])
+                .args(["--console-enable", "--console-address"])
+                .arg(format!("127.0.0.1:{}", port + 1))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .context("starting RustFS")?;
+            fs::write(&pid, child.id().to_string())?;
+        }
+        Tool::Elasticsearch | Tool::Opensearch => {
+            fs::create_dir_all(data.join("logs"))?;
+            let name = tool.name();
+            let base = paths::tool_dir(name).join(&v).join("bin");
+            // Windows starts them through their .bat; the process tree is stopped with taskkill /T.
+            let mut cmd = if cfg!(windows) {
+                let mut c = Command::new("cmd");
+                c.arg("/C").arg(base.join(format!("{name}.bat")));
+                c
+            } else {
+                Command::new(base.join(name))
+            };
+            let security = if tool == Tool::Elasticsearch {
+                "-Expack.security.enabled=false"
+            } else {
+                "-Eplugins.security.disabled=true"
+            };
+            let child = cmd
+                .arg(format!("-Ehttp.port={port}"))
+                .args(["-Ehttp.host=127.0.0.1", "-Etransport.host=127.0.0.1"])
+                .args(["-Ediscovery.type=single-node", security])
+                .arg(format!("-Epath.data={}", data.display()))
+                .arg(format!("-Epath.logs={}", data.join("logs").display()))
+                // A development node does not need half the machine's memory.
+                .env(
+                    if tool == Tool::Elasticsearch {
+                        "ES_JAVA_OPTS"
+                    } else {
+                        "OPENSEARCH_JAVA_OPTS"
+                    },
+                    "-Xms512m -Xmx1g",
+                )
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .with_context(|| format!("starting {}", tool.label()))?;
+            fs::write(&pid, child.id().to_string())?;
         }
         Tool::Mongodb => {
             fs::create_dir_all(&data)?;

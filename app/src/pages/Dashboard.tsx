@@ -13,6 +13,12 @@ const ABOUT: Partial<Record<Tool, string[]>> = {
   meilisearch: ["Search for Laravel Scout", "No master key (development)"],
   typesense: ["Search for Laravel Scout", "API key: bocaserv"],
   mongodb: ["Document database", "No sign-in (development)"],
+  rustfs: ["S3-compatible storage (Laravel s3 disk)", "Key bocaserv, secret bocaserv-secret"],
+  elasticsearch: ["Search and analytics engine", "Security off (development)"],
+  opensearch: ["Search engine (open-source Elasticsearch fork)", "Security off (development)"],
+  valkey: ["Open-source Redis (drop-in for cache and queues)", "Port 6380, next to Redis"],
+  memcached: ["In-memory cache (Laravel memcached store)", "64 MB"],
+  beanstalkd: ["Work queue (Laravel beanstalkd queue driver)"],
 };
 
 export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey) => void }) {
@@ -197,7 +203,7 @@ function ServiceCard(p: {
         )}
         {s.running && s.url && (
           <button className="link" onClick={() => openUrl(s.url!)}>
-            {s.tool === "mailpit" ? "Open inbox" : "Open dashboard"}
+            {s.tool === "mailpit" ? "Open inbox" : s.tool === "rustfs" ? "Open console" : "Open dashboard"}
           </button>
         )}
         {s.running && sql && p.heidi && (

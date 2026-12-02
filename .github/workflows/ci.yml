@@ -106,6 +106,37 @@ jobs:
           $B install mongodb && $B config mongodb-port 27018 && $B service start mongodb
           for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/27018) 2>/dev/null && break; sleep 1; done
           (echo > /dev/tcp/127.0.0.1/27018) && $B service stop mongodb
+          # RustFS (no Intel Mac build; CI's Mac is Intel)
+          if [[ "$RUNNER_OS" != macOS ]]; then
+            $B install rustfs && $B config rustfs-port 19950 && $B service start rustfs
+            for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:19950/ && break; sleep 1; done
+            [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19950/) == 403 ]]
+            $B service stop rustfs
+          fi
+          # Built from source on macOS and Linux
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            $B install valkey && $B config valkey-port 16380 && $B service start valkey
+            for i in $(seq 1 20); do (echo > /dev/tcp/127.0.0.1/16380) 2>/dev/null && break; sleep 1; done
+            [[ $("$BOCASERV_HOME"/tools/valkey/*/bin/valkey-cli -p 16380 ping) == PONG ]]
+            $B service stop valkey
+            $B install memcached && $B config memcached-port 11212 && $B service start memcached
+            for i in $(seq 1 20); do (echo > /dev/tcp/127.0.0.1/11212) 2>/dev/null && break; sleep 1; done
+            $B service stop memcached
+            $B install beanstalkd && $B config beanstalkd-port 11301 && $B service start beanstalkd
+            for i in $(seq 1 20); do (echo > /dev/tcp/127.0.0.1/11301) 2>/dev/null && break; sleep 1; done
+            $B service stop beanstalkd
+          fi
+          # Elasticsearch everywhere; OpenSearch on Linux and Windows (no macOS build)
+          $B install elasticsearch && $B config elasticsearch-port 19200 && $B service start elasticsearch
+          for i in $(seq 1 120); do curl -sf http://127.0.0.1:19200/ >/dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:19200/ | grep -q '"number"'
+          $B service stop elasticsearch
+          if [[ "$RUNNER_OS" != macOS ]]; then
+            $B install opensearch && $B config opensearch-port 19210 && $B service start opensearch
+            for i in $(seq 1 120); do curl -sf http://127.0.0.1:19210/ >/dev/null && break; sleep 2; done
+            curl -sf http://127.0.0.1:19210/ | grep -q '"number"'
+            $B service stop opensearch
+          fi
           if [[ "$RUNNER_OS" != Windows ]]; then
             $B install typesense && $B config typesense-port 18108 && $B service start typesense
             for i in $(seq 1 30); do curl -sf http://127.0.0.1:18108/health && break; sleep 1; done
