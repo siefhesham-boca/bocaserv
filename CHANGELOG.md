@@ -20,6 +20,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+
 - Node.js projects: BocaServ runs `npm run dev` (or `start`) with the project's Node version on its own port and serves it at https://<name>.test; it starts and stops with your sites.
 - New Laravel project: "New Laravel project" in Sites (or `boca new laravel <name>`) creates it with Composer and serves it right away.
 - Every download shows a progress bar in the app (file, size, percent) and an updating line in `boca`.
