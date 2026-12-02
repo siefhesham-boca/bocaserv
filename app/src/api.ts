@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense" | "mongodb" | "rustfs" | "elasticsearch" | "opensearch" | "valkey" | "memcached" | "beanstalkd" | "mariadb" | "minio";
+export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense" | "mongodb" | "rustfs" | "elasticsearch" | "opensearch" | "valkey" | "memcached" | "beanstalkd" | "mariadb" | "minio" | "adminer" | "phpmyadmin";
 export const LANGUAGES: Tool[] = ["php", "node", "bun", "composer"];
 export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch", "typesense", "mongodb", "rustfs", "elasticsearch", "opensearch", "valkey", "memcached", "beanstalkd", "mariadb", "minio"];
 export const TOOL_NAMES: Record<Tool, string> = {
@@ -25,6 +25,8 @@ export const TOOL_NAMES: Record<Tool, string> = {
   beanstalkd: "Beanstalkd",
   mariadb: "MariaDB",
   minio: "MinIO",
+  adminer: "Adminer",
+  phpmyadmin: "phpMyAdmin",
 };
 
 export type Fix =
@@ -84,7 +86,8 @@ export const api = {
   siteProxy: (name: string, target: string) => invoke<string>("site_proxy", { name, target }),
   phpXdebug: (version: string) => invoke<[boolean, boolean]>("php_xdebug", { version }),
   phpXdebugSet: (version: string, on: boolean) => invoke<string>("php_xdebug_set", { version, on }),
-  siteWorkers:(name: string) => invoke<WorkerStatus[]>("site_workers", { name }),
+  toolUrl: (tool: Tool) => invoke<string | null>("tool_url", { tool }),
+  siteWorkers: (name: string) => invoke<WorkerStatus[]>("site_workers", { name }),
   siteWorkerSet: (name: string, worker: Worker, on: boolean) => invoke<void>("site_worker_set", { name, worker, on }),
   siteWorkersRestart: (name: string) => invoke<void>("site_workers_restart", { name }),
   siteLogs: (name: string) => invoke<string[]>("site_logs", { name }),
@@ -133,4 +136,17 @@ export const IDENTITY: Record<Tool | "web", { mark: string; color: string }> = {
   beanstalkd: { mark: "Be", color: "#9a7a2f" },
   mariadb: { mark: "Ma", color: "#7a5230" },
   minio: { mark: "Mi", color: "#c0353f" },
+  adminer: { mark: "Ad", color: "#3b6ba5" },
+  phpmyadmin: { mark: "Pm", color: "#c2861a" },
+};
+
+export const SQL_ENGINES: Tool[] = ["mysql", "mariadb", "postgres"];
+export const dbApi = {
+  list: (engine: Tool) => invoke<string[]>("db_list", { engine }),
+  admin: (engine: Tool, action: "create" | "drop", name: string) => invoke<void>("db_admin", { engine, action, name }),
+  export: (engine: Tool, name: string, path: string) => invoke<void>("db_export", { engine, name, path }),
+  import: (engine: Tool, name: string, path: string) => invoke<void>("db_import", { engine, name, path }),
+  snapshot: (engine: Tool, name: string) => invoke<string>("db_snapshot", { engine, name }),
+  snapshots: (engine: Tool, name: string) => invoke<string[]>("db_snapshots", { engine, name }),
+  restore: (engine: Tool, name: string, id: string) => invoke<void>("db_restore", { engine, name, id }),
 };

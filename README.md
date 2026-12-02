@@ -133,6 +133,7 @@ boca db                           # SQL shell on this project's database (DB_CON
 boca db -e "select count(*) from users"
 boca db < seed.sql                # run a file
 boca db list                      # also: create <name>, drop <name> --yes, dump <name> > backup.sql
+boca db snapshot shop             # then: boca db snapshots shop, boca db restore shop --yes
 boca install heidisql && boca db heidisql   # open it in HeidiSQL, already connected
 ```
 ### Workers, logs and Xdebug

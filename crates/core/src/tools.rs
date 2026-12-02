@@ -38,10 +38,12 @@ pub enum Tool {
     Beanstalkd,
     Mariadb,
     Minio,
+    Adminer,
+    Phpmyadmin,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 21] = [
+    pub const ALL: [Tool; 23] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -63,6 +65,8 @@ impl Tool {
         Tool::Beanstalkd,
         Tool::Mariadb,
         Tool::Minio,
+        Tool::Adminer,
+        Tool::Phpmyadmin,
     ];
 
     pub fn name(self) -> &'static str {
@@ -88,6 +92,8 @@ impl Tool {
             Tool::Beanstalkd => "beanstalkd",
             Tool::Mariadb => "mariadb",
             Tool::Minio => "minio",
+            Tool::Adminer => "adminer",
+            Tool::Phpmyadmin => "phpmyadmin",
         }
     }
 
@@ -115,6 +121,8 @@ impl Tool {
             Tool::Beanstalkd => "Beanstalkd",
             Tool::Mariadb => "MariaDB",
             Tool::Minio => "MinIO",
+            Tool::Adminer => "Adminer",
+            Tool::Phpmyadmin => "phpMyAdmin",
         }
     }
 }
@@ -173,6 +181,17 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
             .map(|c| c.version)
             .collect(),
         Tool::Mailpit => gh_tags("axllent/mailpit", "v", 1)?,
+        Tool::Adminer => gh_tags("vrana/adminer", "v", 1)?,
+        Tool::Phpmyadmin => {
+            let v: serde_json::Value =
+                get_json("https://www.phpmyadmin.net/home_page/version.json")?;
+            v["releases"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r["version"].as_str().map(str::to_string))
+                .collect()
+        }
         Tool::Bun => gh_tags("oven-sh/bun", "bun-v", 2)?,
         Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
         Tool::Mongodb => mongodb_versions()?,
@@ -378,8 +397,14 @@ pub fn install(tool: Tool, spec: &str) -> Result<String> {
                 serde_json::to_string_pretty(&exts)?,
             )?;
         }
+        if matches!(tool, Tool::Adminer | Tool::Phpmyadmin) {
+            crate::admin_ui::prepare(tool, &staging, &dest)?;
+        }
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::rename(&staging, &dest)?;
+        if matches!(tool, Tool::Adminer | Tool::Phpmyadmin) {
+            crate::admin_ui::serve(tool, &dest)?;
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -392,6 +417,9 @@ pub fn uninstall(tool: Tool, version: &str) -> Result<()> {
     let dir = paths::tool_dir(tool.name()).join(version);
     if !dir.is_dir() || version.contains(['/', '\\']) || version.starts_with('.') {
         bail!("{tool} {version} is not installed");
+    }
+    if matches!(tool, Tool::Adminer | Tool::Phpmyadmin) {
+        crate::admin_ui::unserve(tool)?;
     }
     fs::remove_dir_all(dir)?;
     Ok(())
@@ -1178,7 +1206,7 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Postgres => ("pc-windows-msvc", if arm { "aarch64" } else { "x86_64" }),
             Tool::Mysql => ("winx64", "x64"),
             Tool::Heidisql => ("win64", "x64"),
-            Tool::Composer => ("", ""),
+            Tool::Composer | Tool::Adminer | Tool::Phpmyadmin => ("", ""),
             Tool::Redis if arm => bail!("Redis for Windows is built for x64 only"),
             Tool::Redis => ("Windows", "x64"),
         });
@@ -1203,6 +1231,8 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             if arm { "arm64" } else { "amd64" },
         ),
         Tool::Composer
+        | Tool::Adminer
+        | Tool::Phpmyadmin
         | Tool::Redis
         | Tool::Valkey
         | Tool::Memcached
@@ -1428,6 +1458,40 @@ fn digest_on_heidisql_page(page: &str, file: &str) -> Option<String> {
 }
 
 fn artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
+    // PHP apps: the same files on every system.
+    match tool {
+        // One PHP file; GitHub records its sha256 (HTTPS only when the API limit is used up).
+        Tool::Adminer => {
+            let file = format!("adminer-{version}.php");
+            return Ok(vec![Artifact {
+                checksum: gh_asset_sha256("vrana/adminer", &format!("v{version}"), &file)
+                    .map(Checksum::Sha256)
+                    .unwrap_or(Checksum::None),
+                url: format!(
+                    "https://github.com/vrana/adminer/releases/download/v{version}/{file}"
+                ),
+                unpack: Unpack::File("adminer.php"),
+            }]);
+        }
+        // The official zip with the .sha256 published next to it.
+        Tool::Phpmyadmin => {
+            let url = format!(
+                "https://files.phpmyadmin.net/phpMyAdmin/{version}/phpMyAdmin-{version}-all-languages.zip"
+            );
+            let sum = get_text(&format!("{url}.sha256"))?;
+            return Ok(vec![Artifact {
+                checksum: Checksum::Sha256(
+                    sum.split_whitespace()
+                        .next()
+                        .unwrap_or_default()
+                        .to_lowercase(),
+                ),
+                url,
+                unpack: Unpack::Zip { strip: 1 },
+            }]);
+        }
+        _ => {}
+    }
     if platform().os == Os::Windows {
         return windows_artifacts(tool, version);
     }
@@ -1437,6 +1501,7 @@ fn artifacts(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
 fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
     let (os, arch) = os_arch(tool)?;
     Ok(match tool {
+        Tool::Adminer | Tool::Phpmyadmin => unreachable!("artifacts() handles the PHP apps"),
         // shortcut: static-php-cli publishes no checksums; we rely on HTTPS only. Verify signatures if they start publishing them.
         Tool::Php => ["cli", "fpm"]
             .into_iter()

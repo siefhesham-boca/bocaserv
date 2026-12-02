@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{doctor, env, php_ext, services, sites, versions, workers};
+use bocaserv_core::{db, doctor, env, php_ext, services, sites, versions, workers};
 
 type Res<T> = Result<T, String>;
 
@@ -92,6 +92,53 @@ async fn php_ext_available() -> Res<Vec<String>> {
 #[tauri::command]
 async fn php_ext_set(version: String, exts: Vec<String>) -> Res<String> {
     blocking(move || php_ext::rebuild(&version, &exts)).await
+}
+
+#[tauri::command]
+async fn db_list(engine: Tool) -> Res<Vec<String>> {
+    blocking(move || db::databases(engine)).await
+}
+
+/// `action` is "create" or "drop".
+#[tauri::command]
+async fn db_admin(engine: Tool, action: String, name: String) -> Res<()> {
+    blocking(move || match action.as_str() {
+        "create" | "drop" => db::admin(engine, &action, &name),
+        _ => Err(anyhow::anyhow!("unknown action {action}")),
+    })
+    .await
+}
+
+/// Export to / import from a file the user picked in a save/open dialog.
+#[tauri::command]
+async fn db_export(engine: Tool, name: String, path: PathBuf) -> Res<()> {
+    blocking(move || db::export(engine, &name, &path)).await
+}
+
+#[tauri::command]
+async fn db_import(engine: Tool, name: String, path: PathBuf) -> Res<()> {
+    blocking(move || db::import(engine, &name, &path)).await
+}
+
+#[tauri::command]
+async fn db_snapshot(engine: Tool, name: String) -> Res<String> {
+    blocking(move || db::snapshot(engine, &name)).await
+}
+
+#[tauri::command]
+async fn db_snapshots(engine: Tool, name: String) -> Res<Vec<String>> {
+    blocking(move || db::snapshots(engine, &name)).await
+}
+
+#[tauri::command]
+async fn db_restore(engine: Tool, name: String, id: String) -> Res<()> {
+    blocking(move || db::restore(engine, &name, &id)).await
+}
+
+/// The https://….test address of an installed admin app (Adminer, phpMyAdmin).
+#[tauri::command]
+async fn tool_url(tool: Tool) -> Res<Option<String>> {
+    blocking(move || bocaserv_core::admin_ui::url(tool)).await
 }
 
 /// Whether a PHP version has Xdebug, and whether it is on.
@@ -331,6 +378,14 @@ pub fn run() {
             php_ext_set,
             php_xdebug,
             php_xdebug_set,
+            tool_url,
+            db_list,
+            db_admin,
+            db_export,
+            db_import,
+            db_snapshot,
+            db_snapshots,
+            db_restore,
             sites_list,
             sites_running,
             sites_start,

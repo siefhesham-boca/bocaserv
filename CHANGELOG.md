@@ -28,6 +28,9 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Database admin in the Marketplace: Adminer (MySQL, MariaDB, PostgreSQL, SQLite) at https://adminer.test and phpMyAdmin (MySQL, MariaDB) at https://phpmyadmin.test, one click each, checksum-checked, set up for BocaServ's local databases (root, no password). If one of your sites already has that name, it gets `<name>-boca.test`.
+- Database tools: the MySQL, MariaDB and PostgreSQL settings list your databases; create one (with its `_testing` twin), take a snapshot and restore it, export to or import from a .sql file, or delete it. CLI: `boca db snapshot|snapshots|restore <name>`; `boca db --engine mariadb …` works too.
+- RustFS and MinIO settings show the web console sign-in (bocaserv / bocaserv-secret).
 - Workers, like Herd: a Laravel site's queue worker, scheduler, Horizon and Reverb run with one switch each (Sites → ⋯ → Workers, or `boca worker shop queue on`). They use the site's PHP, start and stop with your sites, and `boca worker shop restart` reloads them after a code change.
 - Logs: Sites → ⋯ → Logs shows the end of a site's Laravel log, its workers, its PHP version and the web server (`boca logs shop`, `--file horizon`).
 - Xdebug: one button per PHP version (PHP & Node page, or `boca php xdebug on`). The first time it adds the newest stable Xdebug to that PHP; then on/off is instant, for sites, CLI and workers, with your IDE listening on port 9003. macOS and Windows (BocaServ's Linux PHP is fully static and can't load Xdebug).

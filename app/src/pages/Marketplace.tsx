@@ -1,8 +1,12 @@
 import { useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, IDENTITY, SERVICES, Tool, TOOL_NAMES } from "../api";
 import { InstallModal } from "../InstallModal";
 import { ServiceModal } from "../ServiceModal";
 import { Page, StatusPill, Tile, Toast, useAction, useLoad } from "../ui";
+
+/** PHP web apps BocaServ serves as a site once installed. */
+const WEB_APPS: Tool[] = ["adminer", "phpmyadmin"];
 
 /** Every tool BocaServ can install, by what it is for. One click installs it (and starts a service). */
 const SECTIONS: { title: string; tools: { tool: Tool; about: string }[] }[] = [
@@ -38,6 +42,13 @@ const SECTIONS: { title: string; tools: { tool: Tool; about: string }[] }[] = [
     tools: [
       { tool: "minio", about: "S3-compatible storage with a web console, built from MinIO's official source (MinIO no longer ships free builds)." },
       { tool: "rustfs", about: "S3-compatible file storage for Laravel's s3 disk, with a web console." },
+    ],
+  },
+  {
+    title: "Database admin",
+    tools: [
+      { tool: "adminer", about: "One-page web admin for MySQL, MariaDB, PostgreSQL and SQLite, at https://adminer.test. Server 127.0.0.1, user root." },
+      { tool: "phpmyadmin", about: "The classic web admin for MySQL and MariaDB, at https://phpmyadmin.test. Sign in as root." },
     ],
   },
   {
@@ -108,6 +119,16 @@ export default function Marketplace({ tick }: { tick: number }) {
                           Start
                         </button>
                       )
+                    ) : WEB_APPS.includes(tool) ? (
+                      <button
+                        className="btn primary"
+                        onClick={async () => {
+                          const url = await api.toolUrl(tool);
+                          if (url) openUrl(url);
+                        }}
+                      >
+                        Open
+                      </button>
                     ) : null}
                     {isService && versions.length > 0 && (
                       <button className="link" disabled={!!action.busy} onClick={() => setSettings(tool)}>

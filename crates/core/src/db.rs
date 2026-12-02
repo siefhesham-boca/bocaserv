@@ -23,8 +23,8 @@ pub struct Target {
 pub fn target(dir: &Path, engine: Option<Tool>, database: Option<String>) -> Result<Target> {
     let env = read_env(dir);
     let engine = match engine {
-        Some(e @ (Tool::Mysql | Tool::Postgres)) => e,
-        Some(other) => bail!("{other} is not a SQL database (use mysql or postgres)"),
+        Some(e @ (Tool::Mysql | Tool::Mariadb | Tool::Postgres)) => e,
+        Some(other) => bail!("{other} is not a SQL database (use mysql, mariadb or postgres)"),
         None => match env.get("DB_CONNECTION").map(String::as_str) {
             Some("pgsql") => Tool::Postgres,
             _ => Tool::Mysql,
@@ -58,8 +58,16 @@ pub fn client(t: &Target) -> Result<Command> {
     let cfg = sites::load()?;
     let p = port(t.engine, &cfg).to_string();
     let mut cmd = match t.engine {
-        Tool::Mysql => {
-            let mut c = Command::new(bin(t.engine, &v, "mysql"));
+        Tool::Mysql | Tool::Mariadb => {
+            let mut c = Command::new(bin(
+                t.engine,
+                &v,
+                if t.engine == Tool::Mariadb {
+                    "mariadb"
+                } else {
+                    "mysql"
+                },
+            ));
             c.args(["-h", "127.0.0.1", "-P", &p, "-u", "root"]);
             c
         }
@@ -70,8 +78,7 @@ pub fn client(t: &Target) -> Result<Command> {
         }
     };
     if let Some(db) = &t.database {
-        cmd.arg(if t.engine == Tool::Mysql { "-D" } else { "-d" })
-            .arg(db);
+        cmd.arg(if my(t.engine) { "-D" } else { "-d" }).arg(db);
     }
     Ok(cmd)
 }
@@ -80,7 +87,7 @@ pub fn client(t: &Target) -> Result<Command> {
 pub fn execute(t: &Target, sql: &str) -> Result<Command> {
     let mut cmd = client(t)?;
     match t.engine {
-        Tool::Mysql => cmd.args(["--table", "-e", sql]),
+        Tool::Mysql | Tool::Mariadb => cmd.args(["--table", "-e", sql]),
         _ => cmd.args(["-c", sql]),
     };
     Ok(cmd)
@@ -98,14 +105,14 @@ pub fn admin_sql(engine: Tool, action: &str, name: Option<&str>) -> Result<Strin
         bail!("database names may only use letters, digits, _ and -");
     }
     let q = |n: &str| {
-        if engine == Tool::Mysql {
+        if my(engine) {
             format!("`{n}`")
         } else {
             format!("\"{n}\"")
         }
     };
     Ok(match (action, name) {
-        ("list", _) if engine == Tool::Mysql => "SHOW DATABASES".into(),
+        ("list", _) if my(engine) => "SHOW DATABASES".into(),
         ("list", _) => {
             "SELECT datname AS database FROM pg_database WHERE NOT datistemplate ORDER BY 1".into()
         }
@@ -121,8 +128,16 @@ pub fn dump(engine: Tool, database: &str) -> Result<Command> {
     let v = running_version(engine)?;
     let p = port(engine, &sites::load()?).to_string();
     let mut cmd = match engine {
-        Tool::Mysql => {
-            let mut c = Command::new(bin(engine, &v, "mysqldump"));
+        Tool::Mysql | Tool::Mariadb => {
+            let mut c = Command::new(bin(
+                engine,
+                &v,
+                if engine == Tool::Mariadb {
+                    "mariadb-dump"
+                } else {
+                    "mysqldump"
+                },
+            ));
             c.args([
                 "-h",
                 "127.0.0.1",
@@ -144,6 +159,140 @@ pub fn dump(engine: Tool, database: &str) -> Result<Command> {
     };
     cmd.stdin(std::process::Stdio::null());
     Ok(cmd)
+}
+
+fn my(engine: Tool) -> bool {
+    engine != Tool::Postgres
+}
+
+/// Run `cmd`, failing with the tail of its error output.
+fn run(mut cmd: Command, what: &str) -> Result<String> {
+    let out = cmd.output()?;
+    if !out.status.success() {
+        bail!(
+            "{what} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn server(engine: Tool) -> Target {
+    Target {
+        engine,
+        database: None,
+    }
+}
+
+/// The user databases on `engine` (system ones left out), sorted.
+pub fn databases(engine: Tool) -> Result<Vec<String>> {
+    let mut cmd = client(&server(engine))?;
+    let sql = admin_sql(engine, "list", None)?;
+    if my(engine) {
+        cmd.args(["-N", "-B", "-e", &sql]);
+    } else {
+        cmd.args(["-At", "-c", &sql]);
+    }
+    const SYSTEM: [&str; 5] = [
+        "information_schema",
+        "mysql",
+        "performance_schema",
+        "sys",
+        "postgres",
+    ];
+    let mut out: Vec<String> = run(cmd, "listing databases")?
+        .lines()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && !SYSTEM.contains(d))
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
+/// Create (`create`) or drop (`drop`) database `name`.
+pub fn admin(engine: Tool, action: &str, name: &str) -> Result<()> {
+    let sql = admin_sql(engine, action, Some(name))?;
+    let cmd = execute(&server(engine), &sql)?;
+    run(cmd, &format!("{action} {name}")).map(|_| ())
+}
+
+/// Dump database `name` into `file`.
+pub fn export(engine: Tool, name: &str, file: &Path) -> Result<()> {
+    let mut cmd = dump(engine, name)?;
+    let status = cmd.stdout(fs::File::create(file)?).status()?;
+    if !status.success() {
+        let _ = fs::remove_file(file);
+        bail!("exporting {name} failed ({status})");
+    }
+    Ok(())
+}
+
+/// Run the SQL in `file` against database `name`.
+pub fn import(engine: Tool, name: &str, file: &Path) -> Result<()> {
+    admin_sql(engine, "create", Some(name))?; // validates the name
+    let mut cmd = client(&Target {
+        engine,
+        database: Some(name.into()),
+    })?;
+    if !my(engine) {
+        cmd.args(["-q", "-v", "ON_ERROR_STOP=1"]);
+    }
+    cmd.stdin(fs::File::open(file)?);
+    run(cmd, &format!("importing into {name}")).map(|_| ())
+}
+
+fn snapshot_dir(engine: Tool, name: &str) -> std::path::PathBuf {
+    paths::home()
+        .join("snapshots")
+        .join(engine.name())
+        .join(name)
+}
+
+/// Save a snapshot of database `name`; returns its id (seconds since 1970, which sort by age).
+pub fn snapshot(engine: Tool, name: &str) -> Result<String> {
+    admin_sql(engine, "create", Some(name))?;
+    let dir = snapshot_dir(engine, name);
+    fs::create_dir_all(&dir)?;
+    let id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs()
+        .to_string();
+    export(engine, name, &dir.join(format!("{id}.sql")))?;
+    Ok(id)
+}
+
+/// Snapshot ids of database `name`, newest first.
+pub fn snapshots(engine: Tool, name: &str) -> Result<Vec<String>> {
+    admin_sql(engine, "create", Some(name))?;
+    let mut ids: Vec<String> = fs::read_dir(snapshot_dir(engine, name))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .strip_suffix(".sql")
+                .map(str::to_string)
+        })
+        .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
+        .collect();
+    ids.sort_by(|a, b| b.cmp(a));
+    Ok(ids)
+}
+
+/// Replace database `name` with snapshot `id`.
+pub fn restore(engine: Tool, name: &str, id: &str) -> Result<()> {
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("bad snapshot id '{id}'");
+    }
+    let file = snapshot_dir(engine, name).join(format!("{id}.sql"));
+    if !file.is_file() {
+        bail!("{name} has no snapshot {id}");
+    }
+    admin(engine, "drop", name)?;
+    admin(engine, "create", name)?;
+    import(engine, name, &file)
 }
 
 /// Open HeidiSQL connected to `t`.

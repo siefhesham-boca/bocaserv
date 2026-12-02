@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { api, IDENTITY, ServiceStatus, Tool, TOOL_NAMES } from "./api";
-import { Action, Modal, StatusPill, Tile, useLoad } from "./ui";
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
+import { api, dbApi, IDENTITY, ServiceStatus, SQL_ENGINES, Tool, TOOL_NAMES } from "./api";
+import { Action, Menu, Modal, StatusPill, Tile, useLoad } from "./ui";
 
 /** A service's settings, like Herd's: how to connect a Laravel app (host, port, user, password, keys), copy them,
  *  or write them into a project's .env; plus start/stop and its web page. */
@@ -77,6 +78,15 @@ export function ServiceModal({ tool, status, action, onClose, onChanged }: { too
         <pre className="env-block">{text}</pre>
       </div>
 
+      {SQL_ENGINES.includes(tool) && status?.running && <Databases engine={tool} action={action} />}
+
+      {(tool === "rustfs" || tool === "minio") && (
+        <div className="stack">
+          <span className="muted">Web console sign-in (Open web page)</span>
+          <pre className="env-block">{`Account / Username: bocaserv\nKey / Password:     bocaserv-secret`}</pre>
+        </div>
+      )}
+
       {projects.length > 0 && (
         <div className="row">
           <label className="sr-only" htmlFor="env-site">
@@ -96,5 +106,78 @@ export function ServiceModal({ tool, status, action, onClose, onChanged }: { too
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Databases on a running MySQL, MariaDB or PostgreSQL: create, export, import, snapshot and restore, drop. */
+function Databases({ engine, action }: { engine: Tool; action: Action }) {
+  const { data: dbs, error, reload } = useLoad(() => dbApi.list(engine), [engine]);
+  const [name, setName] = useState("");
+  const [testing, setTesting] = useState(true);
+  const run = (label: string, f: () => Promise<unknown>) => action.run(`db-${engine}`, label, async () => (await f(), reload()));
+  const create = () => {
+    const n = name.trim();
+    setName("");
+    run(`Creating ${n}…`, async () => {
+      await dbApi.admin(engine, "create", n);
+      if (testing) await dbApi.admin(engine, "create", `${n}_testing`);
+    });
+  };
+  const exportDb = async (db: string) => {
+    const path = await save({ defaultPath: `${db}.sql`, filters: [{ name: "SQL", extensions: ["sql"] }] });
+    if (path) run(`Exporting ${db}…`, () => dbApi.export(engine, db, path));
+  };
+  const importDb = async (db: string) => {
+    const path = await open({ filters: [{ name: "SQL", extensions: ["sql"] }] });
+    if (typeof path === "string") run(`Importing into ${db}…`, () => dbApi.import(engine, db, path));
+  };
+  const restore = async (db: string) => {
+    const ids = await dbApi.snapshots(engine, db);
+    if (!ids.length) return message(`${db} has no snapshots yet. Use Snapshot first.`, { title: "Restore" });
+    const when = new Date(Number(ids[0]) * 1000).toLocaleString();
+    if (await ask(`Replace ${db} with its snapshot from ${when}? Changes since then are lost.`, { title: "Restore snapshot", kind: "warning", okLabel: "Restore" }))
+      run(`Restoring ${db}…`, () => dbApi.restore(engine, db, ids[0]));
+  };
+  const drop = async (db: string) => {
+    if (await ask(`Delete ${db} and all its data? This can't be undone (snapshots are kept).`, { title: "Delete database", kind: "warning", okLabel: "Delete" }))
+      run(`Deleting ${db}…`, () => dbApi.admin(engine, "drop", db));
+  };
+
+  return (
+    <div className="stack">
+      <span className="muted">Databases</span>
+      {error ? (
+        <p className="muted">{error}</p>
+      ) : (
+        <div className="list db-list">
+          {dbs?.length === 0 && <span className="muted">No databases yet.</span>}
+          {dbs?.map((db) => (
+            <div className="list-row" key={db}>
+              <span className="grow mono">{db}</span>
+              <Menu
+                label={`Actions for ${db}`}
+                items={[
+                  { label: "Snapshot now", onSelect: () => run(`Saving a snapshot of ${db}…`, () => dbApi.snapshot(engine, db)) },
+                  { label: "Restore latest snapshot…", onSelect: () => restore(db) },
+                  { label: "Export to a file…", onSelect: () => exportDb(db) },
+                  { label: "Import a .sql file…", onSelect: () => importDb(db) },
+                  "divider",
+                  { label: "Delete", danger: true, onSelect: () => drop(db) },
+                ]}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="row">
+        <input className="grow" placeholder="new_database" aria-label="New database name" value={name} onChange={(e) => setName(e.target.value)} />
+        <label className="row">
+          <input type="checkbox" checked={testing} onChange={(e) => setTesting(e.target.checked)} /> + _testing
+        </label>
+        <button className="btn" disabled={!/^[A-Za-z0-9_-]+$/.test(name.trim()) || !!action.busy} onClick={create}>
+          Create
+        </button>
+      </div>
+    </div>
   );
 }

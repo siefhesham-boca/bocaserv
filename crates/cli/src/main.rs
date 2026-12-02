@@ -200,6 +200,17 @@ enum DbAction {
     },
     /// Write a SQL dump of a database to stdout: `boca db dump shop > shop.sql`
     Dump { name: String },
+    /// Save a snapshot of a database (kept in BocaServ's folder)
+    Snapshot { name: String },
+    /// List a database's snapshots, newest first
+    Snapshots { name: String },
+    /// Replace a database with a snapshot (default: the newest)
+    Restore {
+        name: String,
+        id: Option<String>,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Open the database in HeidiSQL
     Heidisql,
 }
@@ -416,6 +427,33 @@ fn run(command: Command) -> Result<()> {
                     )?
                 }
                 (Some(DbAction::Dump { name }), _) => db::dump(t.engine, name)?,
+                (Some(DbAction::Snapshot { name }), _) => {
+                    println!("Snapshot {} of {name} saved", db::snapshot(t.engine, name)?);
+                    return Ok(());
+                }
+                (Some(DbAction::Snapshots { name }), _) => {
+                    for id in db::snapshots(t.engine, name)? {
+                        println!("{id}");
+                    }
+                    return Ok(());
+                }
+                (Some(DbAction::Restore { name, id, yes }), _) => {
+                    let id = match id {
+                        Some(id) => id.clone(),
+                        None => db::snapshots(t.engine, name)?
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| anyhow::anyhow!("{name} has no snapshots"))?,
+                    };
+                    if !yes {
+                        anyhow::bail!(
+                            "this replaces {name} with snapshot {id}; run again with --yes to confirm"
+                        );
+                    }
+                    db::restore(t.engine, name, &id)?;
+                    println!("{name} restored from snapshot {id}");
+                    return Ok(());
+                }
                 (Some(DbAction::Heidisql), _) => {
                     db::open_heidisql(&t)?;
                     return Ok(());

@@ -31,7 +31,7 @@ Beanstalkd, Meilisearch, Typesense, Elasticsearch, OpenSearch, MinIO, RustFS, Ma
 Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/static sites, proxies, isolate, About.
 
 ### Services still missing
-- [ ] Admin UIs: phpMyAdmin, pgAdmin, Adminer, Mongo Express, RedisInsight, Elasticvue, Typesense Dashboard, OpenSearch Dashboards
+- [~] Admin UIs: [x] phpMyAdmin, [x] Adminer, [ ] pgAdmin, Mongo Express, RedisInsight, Elasticvue, Typesense Dashboard, OpenSearch Dashboards
 - [ ] PostgreSQL extensions: pgvector, TimescaleDB (next to PostGIS)
 - [ ] Reverb (Laravel WebSockets, run per project) / Soketi
 - [ ] RabbitMQ (needs Erlang), Kafka (+Kafbat UI), ClickHouse, Solr, Mercure, Gotenberg, LocalStack, Selenium, Stripe Mock, SpamAssassin, Dragonfly
@@ -41,7 +41,7 @@ Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/st
 - [x] Queue workers, scheduler, Horizon, Reverb per site (start/stop with the site, logs)
 - [x] Xdebug on/off per PHP version (SPX profiler still missing)
 - [ ] Dumps / debug window (dump(), dd(), queries, mail, jobs), log viewer, tinker
-- [ ] Database tools: create (+_testing), import/export with progress, snapshots and restore, auto snapshots
+- [x] Database tools: create (+_testing), import/export, snapshots and restore (auto snapshots and progress still missing)
 - [ ] Share a site: public tunnel (cloudflared/Expose/ngrok) and LAN share with QR code
 - [ ] New project for more frameworks (Symfony, WordPress, Statamic, …) and `setup` (composer, npm, env, key, migrate)
 - [ ] Framework detection beyond Laravel (Symfony, WordPress, Drupal, …), per-site nginx/Caddy overrides, extra domains
