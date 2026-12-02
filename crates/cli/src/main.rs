@@ -1,6 +1,8 @@
 use anyhow::Result;
 use bocaserv_core::tools::{self, Tool};
-use bocaserv_core::{db, dns, doctor, env, php_ext, privileged, services, shims, sites, versions};
+use bocaserv_core::{
+    db, dns, doctor, env, pg_ext, php_ext, privileged, services, shims, sites, versions,
+};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -129,6 +131,39 @@ enum Command {
     Php {
         #[command(subcommand)]
         command: PhpCommand,
+    },
+    /// PostgreSQL-specific commands
+    Postgres {
+        #[command(subcommand)]
+        command: PgCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum PgCommand {
+    /// Add extensions that PostgreSQL doesn't ship, like PostGIS
+    Ext {
+        #[command(subcommand)]
+        command: PgExtCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum PgExtCommand {
+    /// Extensions BocaServ has added to an installed PostgreSQL version
+    List {
+        /// PostgreSQL version, e.g. 18 (default: newest installed)
+        #[arg(long)]
+        postgres: Option<String>,
+    },
+    /// Extensions BocaServ can add
+    Available,
+    /// Add extensions: `boca postgres ext add postgis` (Windows: official bundle; elsewhere built from source)
+    Add {
+        #[arg(required = true)]
+        names: Vec<String>,
+        #[arg(long)]
+        postgres: Option<String>,
     },
 }
 
@@ -486,30 +521,54 @@ fn run(command: Command) -> Result<()> {
             command: PhpCommand::Ext { command },
         } => match command {
             ExtCommand::List { php } => {
-                println!("{}", php_ext::installed(&installed_php(php)?)?.join("\n"))
+                println!(
+                    "{}",
+                    php_ext::installed(&installed_version(Tool::Php, php)?)?.join("\n")
+                )
             }
             ExtCommand::Available => println!("{}", php_ext::available()?.join("\n")),
             ExtCommand::Add { names, php } => {
-                let v = installed_php(php)?;
+                let v = installed_version(Tool::Php, php)?;
                 println!("Rebuilding PHP {v} with {}…", names.join(", "));
                 println!("PHP {} ready", php_ext::add(&v, &names)?);
             }
             ExtCommand::Remove { names, php } => {
-                let v = installed_php(php)?;
+                let v = installed_version(Tool::Php, php)?;
                 println!("Rebuilding PHP {v} without {}…", names.join(", "));
                 println!("PHP {} ready", php_ext::remove(&v, &names)?);
+            }
+        },
+        Command::Postgres {
+            command: PgCommand::Ext { command },
+        } => match command {
+            PgExtCommand::List { postgres } => {
+                let v = installed_version(Tool::Postgres, postgres)?;
+                println!("{}", pg_ext::installed(&v)?.join("\n"))
+            }
+            PgExtCommand::Available => println!("{}", pg_ext::AVAILABLE.join("\n")),
+            PgExtCommand::Add { names, postgres } => {
+                let v = installed_version(Tool::Postgres, postgres)?;
+                println!(
+                    "Adding {} to PostgreSQL {v} (building takes several minutes)…",
+                    names.join(", ")
+                );
+                pg_ext::add(&v, &names)?;
+                println!(
+                    "Done: `create extension postgis;` (and postgis_topology) now works in PostgreSQL {v}"
+                );
             }
         },
     }
     Ok(())
 }
 
-/// The installed PHP version matching `spec` ("8.4", "8.4.23"), or the newest installed one.
-fn installed_php(spec: Option<String>) -> Result<String> {
+/// The installed version of `tool` matching `spec` ("8.4", "8.4.23"), or the newest installed one.
+fn installed_version(tool: Tool, spec: Option<String>) -> Result<String> {
     let spec = spec.unwrap_or_else(|| "latest".into());
-    tools::resolve(&spec, &tools::installed(Tool::Php)?).ok_or_else(|| {
+    tools::resolve(&spec, &tools::installed(tool)?).ok_or_else(|| {
         anyhow::anyhow!(
-            "no installed PHP matches '{spec}' (install one with `boca install php {spec}`)"
+            "no installed {tool} matches '{spec}' (install one with `boca install {} {spec}`)",
+            tool.name()
         )
     })
 }
