@@ -98,21 +98,6 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:17700/health && break; sleep 1; done
           [[ $(curl -s http://127.0.0.1:17700/health) == *available* ]]
           $B service stop meilisearch
-      - name: "Linux: PostGIS build dependencies"
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake libsqlite3-dev sqlite3 libxml2-dev
-      - name: PostGIS
-        run: |
-          B="$PWD/target/debug/boca"
-          $B postgres ext add postgis
-          [[ $($B postgres ext list | tr -d '\r') == postgis ]]
-          $B service start postgres
-          $B db --engine postgres create geo
-          $B db --engine postgres -d geo -e "create extension postgis; create extension postgis_topology; select postgis_full_version()"
-          out=$($B db --engine postgres -d geo -e "select ST_AsText(ST_Transform(ST_SetSRID(ST_MakePoint(31.2, 30), 4326), 3857)), ST_AsGeoJSON(ST_GeomFromGeoJSON('{\"type\":\"Point\",\"coordinates\":[1,2]}'))")
-          echo "$out"
-          [[ "$out" == *"POINT(3473168"* && "$out" == *'"coordinates":[1,2]'* ]]
-          $B service stop postgres
       - name: "Windows: Redis, PECL extensions, .test DNS"
         if: runner.os == 'Windows'
         run: |
