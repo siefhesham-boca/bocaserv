@@ -6,6 +6,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 ## [Unreleased]
 
 ### Fixes
+- Versions made of dates (MinIO's RELEASE.2025-10-15T17-29-55Z) now sort correctly, so "latest" picks the newest.
 - Page headers wrap their buttons onto a second line instead of squeezing the description into a narrow column.
 - **Linux:** Meilisearch's builds need glibc 2.39 or newer (Ubuntu 24.04+). On older systems BocaServ now refuses to install it with that reason (and points to Typesense) instead of installing a server that cannot start.
 - Web server: stopping or reloading could wait forever while a browser or a dev server kept a connection open; open connections now get 3 seconds.
@@ -22,6 +23,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Marketplace: MinIO. MinIO no longer publishes free builds (its download site answers 410), so BocaServ builds its official source with the official Go toolchain from go.dev (checksum-checked) on macOS, Linux and Windows, then runs it with a web console (port 9970, console 9971).
 - Motion: pages rise in when you switch tabs, windows pop in and fade out when they close, the status bar slides up, and tabs and buttons ease between states (all off with Reduce motion).
 - Marketplace: MariaDB on Linux (x86_64) and Windows, from MariaDB's official download API with sha256s, on port 3307 next to MySQL. MariaDB publishes no macOS build, and BocaServ says so.
 - About: Help → About BocaServ in the menu bar (and "About BocaServ" in the sidebar) shows the version, that BocaServ is open source (MIT), coded by Sief Hesham from Boca Pro, with links to the source and releases.

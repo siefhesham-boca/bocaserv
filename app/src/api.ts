@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense" | "mongodb" | "rustfs" | "elasticsearch" | "opensearch" | "valkey" | "memcached" | "beanstalkd" | "mariadb";
+export type Tool = "php" | "node" | "caddy" | "composer" | "mysql" | "postgres" | "redis" | "mailpit" | "heidisql" | "bun" | "meilisearch" | "typesense" | "mongodb" | "rustfs" | "elasticsearch" | "opensearch" | "valkey" | "memcached" | "beanstalkd" | "mariadb" | "minio";
 export const LANGUAGES: Tool[] = ["php", "node", "bun", "composer"];
-export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch", "typesense", "mongodb", "rustfs", "elasticsearch", "opensearch", "valkey", "memcached", "beanstalkd", "mariadb"];
+export const SERVICES: Tool[] = ["mysql", "postgres", "redis", "mailpit", "meilisearch", "typesense", "mongodb", "rustfs", "elasticsearch", "opensearch", "valkey", "memcached", "beanstalkd", "mariadb", "minio"];
 export const TOOL_NAMES: Record<Tool, string> = {
   php: "PHP",
   node: "Node.js",
@@ -24,6 +24,7 @@ export const TOOL_NAMES: Record<Tool, string> = {
   memcached: "Memcached",
   beanstalkd: "Beanstalkd",
   mariadb: "MariaDB",
+  minio: "MinIO",
 };
 
 export type Fix =
@@ -122,4 +123,5 @@ export const IDENTITY: Record<Tool | "web", { mark: string; color: string }> = {
   memcached: { mark: "Mc", color: "#4f7f3a" },
   beanstalkd: { mark: "Be", color: "#9a7a2f" },
   mariadb: { mark: "Ma", color: "#7a5230" },
+  minio: { mark: "Mi", color: "#c0353f" },
 };

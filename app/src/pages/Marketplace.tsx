@@ -35,7 +35,10 @@ const SECTIONS: { title: string; tools: { tool: Tool; about: string }[] }[] = [
   },
   {
     title: "Storage",
-    tools: [{ tool: "rustfs", about: "S3-compatible file storage for Laravel's s3 disk, with a web console." }],
+    tools: [
+      { tool: "minio", about: "S3-compatible storage with a web console, built from MinIO's official source (MinIO no longer ships free builds)." },
+      { tool: "rustfs", about: "S3-compatible file storage for Laravel's s3 disk, with a web console." },
+    ],
   },
   {
     title: "Mail",

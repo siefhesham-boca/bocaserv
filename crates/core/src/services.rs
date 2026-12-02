@@ -19,7 +19,7 @@ pub const TYPESENSE_KEY: &str = "bocaserv";
 /// The access and secret key of the local RustFS.
 pub const RUSTFS_KEYS: (&str, &str) = ("bocaserv", "bocaserv-secret");
 
-pub const SERVICES: [Tool; 14] = [
+pub const SERVICES: [Tool; 15] = [
     Tool::Mysql,
     Tool::Postgres,
     Tool::Redis,
@@ -34,6 +34,7 @@ pub const SERVICES: [Tool; 14] = [
     Tool::Memcached,
     Tool::Beanstalkd,
     Tool::Mariadb,
+    Tool::Minio,
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,6 +64,7 @@ pub(crate) fn port(tool: Tool, cfg: &sites::Config) -> u16 {
         Tool::Memcached => cfg.memcached_port,
         Tool::Beanstalkd => cfg.beanstalkd_port,
         Tool::Mariadb => cfg.mariadb_port,
+        Tool::Minio => cfg.minio_port,
         _ => 0,
     }
 }
@@ -108,6 +110,7 @@ pub fn status() -> Result<Vec<Status>> {
                 Tool::Mailpit => Some(format!("http://127.0.0.1:{}", cfg.mailpit_http_port)),
                 Tool::Meilisearch => Some(format!("http://127.0.0.1:{}", cfg.meilisearch_port)),
                 Tool::Rustfs => Some(format!("http://127.0.0.1:{}", cfg.rustfs_port + 1)),
+                Tool::Minio => Some(format!("http://127.0.0.1:{}", cfg.minio_port + 1)),
                 _ => None,
             },
         })
@@ -307,6 +310,24 @@ pub fn start(tool: Tool) -> Result<()> {
                 .stderr(fs::File::create(&log)?)
                 .spawn()
                 .with_context(|| format!("starting {}", tool.label()))?;
+            fs::write(&pid, child.id().to_string())?;
+        }
+        Tool::Minio => {
+            fs::create_dir_all(&data)?;
+            // Same development keys as RustFS (both shown in their settings windows); console on the next port.
+            let child = Command::new(bin(tool, &v, "minio"))
+                .arg("server")
+                .arg(&data)
+                .args(["--address", &format!("127.0.0.1:{port}")])
+                .arg("--console-address")
+                .arg(format!("127.0.0.1:{}", port + 1))
+                .env("MINIO_ROOT_USER", RUSTFS_KEYS.0)
+                .env("MINIO_ROOT_PASSWORD", RUSTFS_KEYS.1)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(fs::File::create(&log)?)
+                .spawn()
+                .context("starting MinIO")?;
             fs::write(&pid, child.id().to_string())?;
         }
         Tool::Rustfs => {
@@ -567,6 +588,15 @@ pub fn laravel_env(tool: Tool) -> Result<Vec<(&'static str, String)>> {
             ("AWS_DEFAULT_REGION", "us-east-1".into()),
             ("AWS_BUCKET", "laravel".into()),
             ("AWS_ENDPOINT", local(cfg.rustfs_port)),
+            ("AWS_USE_PATH_STYLE_ENDPOINT", "true".into()),
+        ],
+        Tool::Minio => vec![
+            ("FILESYSTEM_DISK", "s3".into()),
+            ("AWS_ACCESS_KEY_ID", RUSTFS_KEYS.0.into()),
+            ("AWS_SECRET_ACCESS_KEY", RUSTFS_KEYS.1.into()),
+            ("AWS_DEFAULT_REGION", "us-east-1".into()),
+            ("AWS_BUCKET", "laravel".into()),
+            ("AWS_ENDPOINT", local(cfg.minio_port)),
             ("AWS_USE_PATH_STYLE_ENDPOINT", "true".into()),
         ],
         Tool::Elasticsearch => vec![("ELASTICSEARCH_HOST", local(cfg.elasticsearch_port))],

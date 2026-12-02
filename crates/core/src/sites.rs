@@ -33,6 +33,7 @@ pub struct Config {
     pub memcached_port: u16,
     pub beanstalkd_port: u16,
     pub mariadb_port: u16,
+    pub minio_port: u16,
     /// Every subfolder of a parked folder is a site.
     pub parked: Vec<PathBuf>,
     /// name -> folder
@@ -64,6 +65,7 @@ impl Default for Config {
             memcached_port: 11211,
             beanstalkd_port: 11300,
             mariadb_port: 3307,
+            minio_port: 9970,
             parked: vec![],
             links: BTreeMap::new(),
             proxies: BTreeMap::new(),
@@ -447,7 +449,7 @@ pub fn set(key: &str, value: &str) -> Result<()> {
                 .context("mailpit-http-port must be a number")?
         }
         _ => bail!(
-            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port, rustfs-port, elasticsearch-port, opensearch-port, valkey-port, memcached-port, beanstalkd-port, mariadb-port)"
+            "unknown setting '{key}' (tld, http-port, https-port, mysql-port, postgres-port, redis-port, mailpit-smtp-port, mailpit-http-port, meilisearch-port, typesense-port, mongodb-port, rustfs-port, elasticsearch-port, opensearch-port, valkey-port, memcached-port, beanstalkd-port, mariadb-port, minio-port)"
         ),
     }
     save(&cfg)?;

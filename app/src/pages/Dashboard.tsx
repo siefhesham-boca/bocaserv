@@ -24,6 +24,7 @@ const ABOUT: Partial<Record<Tool, string[]>> = {
   memcached: ["In-memory cache (Laravel memcached store)", "64 MB"],
   beanstalkd: ["Work queue (Laravel beanstalkd queue driver)"],
   mariadb: ["User root, no password", "Port 3307, next to MySQL"],
+  minio: ["S3-compatible storage (Laravel s3 disk)", "Key bocaserv, secret bocaserv-secret"],
 };
 
 export default function Dashboard({ tick, go }: { tick: number; go: (p: PageKey) => void }) {
@@ -212,7 +213,7 @@ function ServiceCard(p: {
         )}
         {s.running && s.url && (
           <button className="link" onClick={() => openUrl(s.url!)}>
-            {s.tool === "mailpit" ? "Open inbox" : s.tool === "rustfs" ? "Open console" : "Open dashboard"}
+            {s.tool === "mailpit" ? "Open inbox" : s.tool === "rustfs" || s.tool === "minio" ? "Open console" : "Open dashboard"}
           </button>
         )}
         {s.running && sql && p.heidi && (

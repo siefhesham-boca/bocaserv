@@ -37,10 +37,11 @@ pub enum Tool {
     Memcached,
     Beanstalkd,
     Mariadb,
+    Minio,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 20] = [
+    pub const ALL: [Tool; 21] = [
         Tool::Php,
         Tool::Node,
         Tool::Caddy,
@@ -61,6 +62,7 @@ impl Tool {
         Tool::Memcached,
         Tool::Beanstalkd,
         Tool::Mariadb,
+        Tool::Minio,
     ];
 
     pub fn name(self) -> &'static str {
@@ -85,6 +87,7 @@ impl Tool {
             Tool::Memcached => "memcached",
             Tool::Beanstalkd => "beanstalkd",
             Tool::Mariadb => "mariadb",
+            Tool::Minio => "minio",
         }
     }
 
@@ -111,6 +114,7 @@ impl Tool {
             Tool::Memcached => "Memcached",
             Tool::Beanstalkd => "Beanstalkd",
             Tool::Mariadb => "MariaDB",
+            Tool::Minio => "MinIO",
         }
     }
 }
@@ -173,6 +177,11 @@ pub fn available(tool: Tool) -> Result<Vec<String>> {
         Tool::Meilisearch => gh_tags("meilisearch/meilisearch", "v", 1)?,
         Tool::Mongodb => mongodb_versions()?,
         Tool::Mariadb => mariadb_versions()?,
+        // MinIO tags are RELEASE.<date>; versions are the date part. The tags feed has no API limit.
+        Tool::Minio => feed_tags(&get_text("https://github.com/minio/minio/tags.atom")?)
+            .into_iter()
+            .filter_map(|t| t.strip_prefix("RELEASE.").map(str::to_string))
+            .collect(),
         Tool::Rustfs => {
             os_arch(tool)?;
             gh_tags("rustfs/rustfs", "", 1)?
@@ -387,8 +396,12 @@ pub fn resolve(spec: &str, versions: &[String]) -> Option<String> {
         .cloned()
 }
 
+/// Sortable key: every run of digits, so "8.4.13" -> [8, 4, 13] and MinIO's "2025-10-15T17-29-55Z" -> [2025, 10, 15, …].
 pub(crate) fn version_key(v: &str) -> Vec<u64> {
-    v.split('.').map(|p| p.parse().unwrap_or(0)).collect()
+    v.split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
 }
 
 fn sort_versions(v: &mut [String]) {
@@ -928,6 +941,44 @@ fn build_step(dir: &Path, program: &str, args: &[&str], what: &str) -> Result<()
     Ok(())
 }
 
+/// The newest stable Go from go.dev for this OS/CPU, checksum-checked, unpacked into `work/go`. Returns its folder.
+fn go_toolchain(work: &Path) -> Result<PathBuf> {
+    let p = platform();
+    let os = match p.os {
+        Os::Macos => "darwin",
+        Os::Linux => "linux",
+        Os::Windows => "windows",
+    };
+    let arch = if p.arch == "aarch64" {
+        "arm64"
+    } else {
+        "amd64"
+    };
+    let releases: serde_json::Value = get_json("https://go.dev/dl/?mode=json")?;
+    let file = releases
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["stable"] == true)
+        .flat_map(|r| r["files"].as_array().cloned().unwrap_or_default())
+        .find(|f| f["os"] == os && f["arch"] == arch && f["kind"] == "archive")
+        .ok_or_else(|| anyhow!("no Go toolchain on go.dev for {os}/{arch}"))?;
+    let (Some(name), Some(sha)) = (file["filename"].as_str(), file["sha256"].as_str()) else {
+        bail!("go.dev lists no file name or checksum");
+    };
+    let url = format!("https://go.dev/dl/{name}");
+    let archive = work.join(name);
+    let (sha256, _) = download(&url, &archive)?;
+    verify(&url, sha, &sha256)?;
+    let dir = work.join("go");
+    if name.ends_with(".zip") {
+        extract_zip(&archive, &dir, 1)?;
+    } else {
+        extract_tar_gz(&archive, &dir, 1)?;
+    }
+    Ok(dir)
+}
+
 const LIBEVENT_URL: &str = "https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz";
 const LIBEVENT_SHA256: &str = "92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb";
 
@@ -989,6 +1040,31 @@ fn build_source(tool: Tool, archive: &Path, dest: &Path) -> Result<()> {
                 )?;
                 build_step(&src, "make", &["-j", &jobs], what)?;
                 vec![src.join("memcached")]
+            }
+            Tool::Minio => {
+                let go = go_toolchain(&src)?;
+                let out = format!("minio{}", std::env::consts::EXE_SUFFIX);
+                let status =
+                    std::process::Command::new(go.join("bin").join(crate::proc::exe("go")))
+                        .args(["build", "-trimpath", "-ldflags", "-s -w", "-o", &out, "."])
+                        .current_dir(&src)
+                        // Pure Go (no C compiler needed), this exact toolchain, caches inside the build folder.
+                        .env("CGO_ENABLED", "0")
+                        .env("GOTOOLCHAIN", "local")
+                        .env("GOPATH", src.join("gopath"))
+                        .env("GOCACHE", src.join("gocache"))
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .context("running go build")?;
+                if !status.status.success() {
+                    let err = String::from_utf8_lossy(&status.stderr);
+                    let tail: Vec<&str> = err.lines().rev().take(15).collect();
+                    bail!(
+                        "building MinIO failed:\n{}",
+                        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                    );
+                }
+                vec![src.join(out)]
             }
             _ => bail!("{what} is not built from source"),
         })
@@ -1079,6 +1155,7 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             Tool::Typesense => bail!("Typesense publishes no Windows build"),
             Tool::Mongodb => ("windows", "x86_64"),
             Tool::Mariadb => ("windows", "winx64"),
+            Tool::Minio => ("", ""),
             Tool::Rustfs | Tool::Elasticsearch => ("windows", "x86_64"),
             Tool::Opensearch => ("windows", "x64"),
             Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
@@ -1114,9 +1191,12 @@ fn os_arch(tool: Tool) -> Result<(&'static str, &'static str)> {
             if mac { "mac" } else { "linux" },
             if arm { "arm64" } else { "amd64" },
         ),
-        Tool::Composer | Tool::Redis | Tool::Valkey | Tool::Memcached | Tool::Beanstalkd => {
-            ("", "")
-        }
+        Tool::Composer
+        | Tool::Redis
+        | Tool::Valkey
+        | Tool::Memcached
+        | Tool::Beanstalkd
+        | Tool::Minio => ("", ""),
         Tool::Heidisql => {
             if !(mac && arm) {
                 // shortcut: HeidiSQL ships macOS for arm64 only; Linux builds come with the Linux phase.
@@ -1399,6 +1479,15 @@ fn artifacts_unix(tool: Tool, version: &str) -> Result<Vec<Artifact>> {
         }
         Tool::Mongodb => mongodb_artifacts(version)?,
         Tool::Mariadb => mariadb_artifacts(version)?,
+        // MinIO no longer publishes free builds (dl.min.io answers 410): build its official source with the official
+        // Go toolchain. shortcut: GitHub source archives have no published checksum; HTTPS only (Go itself is checked).
+        Tool::Minio => vec![Artifact {
+            url: format!(
+                "https://github.com/minio/minio/archive/refs/tags/RELEASE.{version}.tar.gz"
+            ),
+            checksum: Checksum::None,
+            unpack: Unpack::Build,
+        }],
         // Built from source here (no official macOS/Linux binaries for these). shortcut: GitHub source archives
         // have no published checksum; HTTPS only. Memcached's own download has a SHA-1.
         Tool::Valkey => vec![Artifact {
@@ -1816,6 +1905,12 @@ pub(crate) fn extract_tar_gz(archive: &Path, dest: &Path, strip: usize) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_keys_sort_dates_too() {
+        assert_eq!(version_key("8.4.13"), [8, 4, 13]);
+        assert!(version_key("2025-10-15T17-29-55Z") > version_key("2025-04-03T14-56-28Z"));
+    }
 
     #[test]
     fn reads_tag_feed() {
