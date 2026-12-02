@@ -48,6 +48,9 @@ export type Site = {
 };
 export type Worker = "queue" | "schedule" | "horizon" | "reverb";
 export type WorkerStatus = { worker: Worker; available: boolean; enabled: boolean; running: boolean };
+export type FailedJob = { id: string; queue: string; job: string; error: string; failed_at: string };
+/** queues: [name, pending jobs], -1 when unreadable. */
+export type Queues = { connection: string; queues: [string, number][]; failed: FailedJob[] };
 export type EnvChange ={ key: string; old: string | null; new: string };
 export type Config = {
   tld: string;
@@ -90,6 +93,8 @@ export const api = {
   siteWorkers: (name: string) => invoke<WorkerStatus[]>("site_workers", { name }),
   siteWorkerSet: (name: string, worker: Worker, on: boolean) => invoke<void>("site_worker_set", { name, worker, on }),
   siteWorkersRestart: (name: string) => invoke<void>("site_workers_restart", { name }),
+  siteQueues: (name: string) => invoke<Queues>("site_queues", { name }),
+  siteQueueAction: (name: string, action: "retry" | "forget" | "clear", id: string) => invoke<void>("site_queue_action", { name, action, id }),
   siteLogs: (name: string) => invoke<string[]>("site_logs", { name }),
   siteLog: (name: string, label: string) => invoke<string>("site_log", { name, label }),
   siteEnv: (path: string, url: string, db: Tool | null, mail: boolean, dryRun: boolean) =>
@@ -149,4 +154,24 @@ export const dbApi = {
   snapshot: (engine: Tool, name: string) => invoke<string>("db_snapshot", { engine, name }),
   snapshots: (engine: Tool, name: string) => invoke<string[]>("db_snapshots", { engine, name }),
   restore: (engine: Tool, name: string, id: string) => invoke<void>("db_restore", { engine, name, id }),
+};
+
+export type Usage = { cpu: number; memory: number; processes: number };
+export type Proc = { pid: number; name: string; cpu: number; memory: number; bocaserv: string | null };
+export type Snapshot = {
+  cpu: number; cores: number; memory_used: number; memory_total: number; swap_used: number; swap_total: number; uptime: number;
+  disks: { name: string; mount: string; total: number; available: number }[];
+  net_rx: number; net_tx: number; services: Record<string, Usage>; processes: Proc[];
+};
+export type AiCli = { name: string; path: string | null; signed_in: boolean; plan: string | null; tokens_24h: number };
+export const monitorApi = {
+  snapshot: (limit: number) => invoke<Snapshot>("monitor_snapshot", { limit }),
+  kill: (pid: number) => invoke<void>("monitor_kill", { pid }),
+  ai: () => invoke<AiCli[]>("monitor_ai"),
+};
+
+export const phpApi = {
+  settings: (version: string) => invoke<[string, string][]>("php_settings", { version }),
+  setSettings: (version: string, values: Record<string, string>) => invoke<void>("php_settings_set", { version, values }),
+  defaultVersion: (tool: Tool) => invoke<string | null>("tool_default_get", { tool }),
 };

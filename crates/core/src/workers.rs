@@ -239,6 +239,117 @@ pub fn tail(path: &Path, max: u64) -> Result<String> {
     })
 }
 
+// ---- queues ----
+
+/// A site's queue: its connection, pending jobs per queue, and failed jobs (newest first, at most 200).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Queues {
+    pub connection: String,
+    /// (queue, pending jobs); -1 when the size can't be read (the queue's server is down).
+    pub queues: Vec<(String, i64)>,
+    pub failed: Vec<Failed>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Failed {
+    pub id: String,
+    pub queue: String,
+    pub job: String,
+    pub error: String,
+    pub failed_at: String,
+}
+
+/// Boots the Laravel app and prints its queue state as JSON after a marker, so it works for every queue driver.
+const QUEUES_PHP: &str = r#"error_reporting(0);
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$conn = config('queue.default');
+$names = [config("queue.connections.$conn.queue") ?: 'default'];
+foreach (glob('config/horizon.php') ? (array) config('horizon.defaults') : [] as $s) {
+    foreach ((array) ($s['queue'] ?? []) as $q) { $names[] = $q; }
+}
+$sizes = [];
+foreach (array_values(array_unique($names)) as $q) {
+    try { $sizes[] = [$q, app('queue')->connection($conn)->size($q)]; } catch (Throwable $e) { $sizes[] = [$q, -1]; }
+}
+$failed = [];
+try {
+    foreach (array_slice(app('queue.failer')->all(), 0, 200) as $f) {
+        $f = (object) $f;
+        $p = json_decode($f->payload ?? '{}', true);
+        $failed[] = ['id' => (string) ($f->uuid ?? $f->id), 'queue' => (string) ($f->queue ?? ''),
+            'job' => (string) ($p['displayName'] ?? 'job'), 'error' => (string) strtok((string) ($f->exception ?? ''), "\n"),
+            'failed_at' => (string) ($f->failed_at ?? '')];
+    }
+} catch (Throwable $e) {}
+echo "\n@@BOCASERV@@", json_encode(['connection' => $conn, 'queues' => $sizes, 'failed' => $failed]);
+"#;
+
+fn php_in(site: &Site) -> Command {
+    let mut cmd = Command::new(crate::shims::bin_dir().join(crate::proc::exe("php")));
+    cmd.current_dir(&site.path);
+    cmd
+}
+
+fn laravel(name: &str) -> Result<Site> {
+    let site = find(name)?;
+    if site.driver != Driver::Laravel {
+        bail!("{name} is not a Laravel project");
+    }
+    Ok(site)
+}
+
+fn parse_queues(stdout: &str) -> Result<Queues> {
+    let json = stdout
+        .rsplit_once("@@BOCASERV@@")
+        .map(|(_, j)| j)
+        .ok_or_else(|| anyhow!("the app did not boot: {}", stdout.trim()))?;
+    serde_json::from_str(json.trim()).context("reading the queue state")
+}
+
+/// The queue state of Laravel site `name`.
+pub fn queues(name: &str) -> Result<Queues> {
+    let site = laravel(name)?;
+    let out = php_in(&site)
+        .args(["-r", QUEUES_PHP])
+        .output()
+        .context("running PHP")?;
+    parse_queues(&String::from_utf8_lossy(&out.stdout)).map_err(|e| {
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.trim().is_empty() {
+            e
+        } else {
+            anyhow!("{e}\n{}", err.trim())
+        }
+    })
+}
+
+/// Retry or delete a failed job (`id` "all" for every one), or clear the pending jobs of `queue`.
+pub fn queue_action(name: &str, action: &str, id: &str) -> Result<()> {
+    let site = laravel(name)?;
+    let args: Vec<&str> = match action {
+        "retry" => vec!["queue:retry", id],
+        "forget" if id == "all" => vec!["queue:flush"],
+        "forget" => vec!["queue:forget", id],
+        "clear" => vec!["queue:clear", "--force", "--queue", id],
+        _ => bail!("unknown queue action {action} (retry, forget, clear)"),
+    };
+    let out = php_in(&site)
+        .arg("artisan")
+        .args(&args)
+        .output()
+        .context("running artisan")?;
+    if !out.status.success() {
+        bail!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +358,13 @@ mod tests {
     fn parses_names_and_tails_whole_lines() {
         assert_eq!("Queue".parse::<Worker>().unwrap(), Worker::Queue);
         assert!("cron".parse::<Worker>().is_err());
+        let q = parse_queues(
+            "warning\n@@BOCASERV@@{\"connection\":\"database\",\"queues\":[[\"default\",3]],\"failed\":[{\"id\":\"a1\",\"queue\":\"default\",\"job\":\"App\\\\Jobs\\\\Send\",\"error\":\"boom\",\"failed_at\":\"now\"}]}",
+        )
+        .unwrap();
+        assert_eq!(q.queues, vec![("default".to_string(), 3)]);
+        assert_eq!(q.failed[0].job, "App\\Jobs\\Send");
+        assert!(parse_queues("Fatal error").is_err());
         let f = std::env::temp_dir().join(format!("boca-tail-{}", std::process::id()));
         fs::write(&f, "one\ntwo\nthree\n").unwrap();
         assert_eq!(tail(&f, 100).unwrap(), "one\ntwo\nthree\n");

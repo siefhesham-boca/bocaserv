@@ -221,3 +221,19 @@ input[type="checkbox"] { accent-color: var(--ember); width: 16px; height: 16px; 
 }
 .log-block { max-height: 360px; white-space: pre; font-size: 12px; }
 .db-list { max-height: 220px; overflow: auto; }
+.meters { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; }
+.meter { gap: 4px; }
+.meter-value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.meter .bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin-top: 8px; }
+.meter .bar > div { height: 100%; background: var(--ember); transition: width 0.6s ease; }
+.num { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.proc-list { max-height: 460px; overflow: auto; }
+.proc-list .pill { margin-left: 8px; }
+.settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+/* Queues */
+.list-row.flat { padding: 0; }
+.row-gap { display: inline-flex; align-items: center; gap: 8px; }
+.list-row .grow { min-width: 0; }
+.stack > .card { min-width: 0; }
+.queue-failed { max-height: 420px; overflow: auto; }

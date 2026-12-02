@@ -7,6 +7,7 @@ pub mod db;
 pub mod dns;
 pub mod doctor;
 pub mod env;
+pub mod monitor;
 pub mod paths;
 pub mod pg_ext;
 pub mod php_ext;

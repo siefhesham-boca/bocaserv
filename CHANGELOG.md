@@ -7,7 +7,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ### Fixes
 - `boca config minio-port <port>` (and the MinIO port setting) was rejected as an unknown setting.
-- **Linux:** MariaDB's first start failed when BocaServ's folder had a space in its path (its setup script breaks on spaces); it now runs with relative paths.
+- **Linux:** MariaDB's first start failed when BocaServ's folder had a space in its path (its setup script breaks on spaces); it now runs through a short link without spaces.
 - **Windows:** Elasticsearch and OpenSearch were started through a hand-made `cmd /C`, which mangled paths with spaces; they now start from their .bat with proper quoting.
 - **Intel Macs:** Elastic stopped publishing Intel Mac builds after Elasticsearch 9.5.4; BocaServ offers 9.5.4 and older there instead of failing on a missing download.
 - Rebuilding a PHP version with other extensions could quietly build a different PHP minor (the one built last); it now always builds the version you picked.
@@ -28,6 +28,10 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 - Sites: choosing a site's PHP version in BocaServ no longer writes a file into the project; it is kept in BocaServ's settings, like `valet isolate` (`boca isolate php 8.3`, the PHP menu in Sites).
 
 ### New
+- Queues: a page with every Laravel project's workers, waiting jobs per queue and failed jobs (job, error, time), refreshed every 10 seconds. Retry or delete one failed job or all of them, and clear a queue. It reads the queue through Laravel itself, so database, Redis, SQS and Horizon queues all work. CLI: `boca queue shop`, `boca queue shop retry <id|all>`, `forget <id|all>`, `clear <queue>`.
+- Menu bar, like Herd: the web server and every installed service with its status (running and on which port, or stopped) and Start / Stop / Restart. It follows changes made in the window or the terminal.
+- Monitor: CPU, memory, disk and network; what each BocaServ service uses; every process, busiest first, with End process; and Claude Code and Codex on this computer (signed in, plan, tokens of the last 24 hours, from their own local files). CLI: `boca monitor`.
+- PHP settings per version: memory limit, max upload and post size, execution and input time, input vars, files per upload, display errors and timezone (PHP & Node → Settings, or `boca php settings upload_max_filesize=200M --php 8.4`). Sites pick them up at once. The default PHP and Node version is shown on the page, with "Make default" on the others.
 - Database admin in the Marketplace: Adminer (MySQL, MariaDB, PostgreSQL, SQLite) at https://adminer.test and phpMyAdmin (MySQL, MariaDB) at https://phpmyadmin.test, one click each, checksum-checked, set up for BocaServ's local databases (root, no password). If one of your sites already has that name, it gets `<name>-boca.test`.
 - Database tools: the MySQL, MariaDB and PostgreSQL settings list your databases; create one (with its `_testing` twin), take a snapshot and restore it, export to or import from a .sql file, or delete it. CLI: `boca db snapshot|snapshots|restore <name>`; `boca db --engine mariadb …` works too.
 - RustFS and MinIO settings show the web console sign-in (bocaserv / bocaserv-secret).

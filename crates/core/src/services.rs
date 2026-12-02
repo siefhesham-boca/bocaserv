@@ -251,25 +251,39 @@ pub fn start(tool: Tool) -> Result<()> {
             if !data.exists() {
                 fs::create_dir_all(&data)?;
                 // root without a password, like BocaServ's MySQL: local development only, bound to 127.0.0.1.
+                let mut linked = None;
                 let mut init = if cfg!(windows) {
                     Command::new(bin(tool, &v, "mariadb-install-db"))
                 } else {
-                    // mariadb-install-db is a shell script that breaks on spaces in paths: run it from BocaServ's
-                    // folder with paths relative to it.
+                    // mariadb-install-db is a shell script that breaks on spaces in paths: give it absolute paths
+                    // through a space-free link to BocaServ's folder.
                     let home = paths::home();
-                    let rel = |p: &Path| p.strip_prefix(&home).unwrap_or(p).display().to_string();
-                    let mut c = Command::new(base.join("scripts/mariadb-install-db"));
-                    c.current_dir(&home)
-                        .arg("--no-defaults")
-                        .arg(format!("--basedir={}", rel(&base)))
-                        .arg(format!("--datadir={}", rel(&data)))
+                    let link = std::env::temp_dir()
+                        .join(format!("bocaserv-mariadb-{}", std::process::id()));
+                    let _ = fs::remove_file(&link);
+                    #[cfg(unix)]
+                    std::os::unix::fs::symlink(&home, &link)?;
+                    let via = |p: &Path| {
+                        link.join(p.strip_prefix(&home).unwrap_or(p))
+                            .display()
+                            .to_string()
+                    };
+                    let mut c = Command::new(via(&base.join("scripts/mariadb-install-db")));
+                    c.arg("--no-defaults")
+                        .arg(format!("--basedir={}", via(&base)))
+                        .arg(format!("--datadir={}", via(&data)))
                         .args(["--auth-root-authentication-method=normal", "--skip-test-db"]);
+                    linked = Some(link);
                     c
                 };
                 if cfg!(windows) {
                     init.arg(format!("--datadir={}", data.display()));
                 }
-                check(&mut init, "initializing MariaDB")?;
+                let result = check(&mut init, "initializing MariaDB");
+                if let Some(link) = linked {
+                    let _ = fs::remove_file(link);
+                }
+                result?;
             }
             let mut cmd = Command::new(bin(tool, &v, "mariadbd"));
             if !cfg!(windows) {
@@ -526,7 +540,7 @@ fn check(cmd: &mut Command, what: &str) -> Result<()> {
         .with_context(|| what.to_string())?;
     if !status.success() {
         let text = fs::read_to_string(&out_path).unwrap_or_default();
-        let tail: Vec<&str> = text.lines().rev().take(8).collect();
+        let tail: Vec<&str> = text.lines().rev().take(25).collect();
         bail!(
             "{what} failed:\n{}",
             tail.into_iter().rev().collect::<Vec<_>>().join("\n")

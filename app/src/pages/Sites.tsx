@@ -325,7 +325,7 @@ const WORKERS: { key: Worker; label: string; about: string }[] = [
 ];
 
 /** Laravel background processes that run with the site and stop with it. */
-function WorkersModal({ site, onClose }: { site: Site; onClose: () => void }) {
+export function WorkersModal({ site, onClose }: { site: Site; onClose: () => void }) {
   const { data, error, reload } = useLoad(() => api.siteWorkers(site.name), [site.name]);
   const [busy, setBusy] = useState<Worker | "restart" | null>(null);
   const [failed, setFailed] = useState<string | null>(null);

@@ -526,6 +526,78 @@ pub fn windows_write_ini(php_dir: &Path, exts: &[String]) -> Result<()> {
     Ok(())
 }
 
+// ---- php.ini settings ----
+
+/// The php.ini settings BocaServ lets you change per version, with the value used when you haven't.
+pub const SETTINGS: [(&str, &str); 9] = [
+    ("memory_limit", "512M"),
+    ("upload_max_filesize", "100M"),
+    ("post_max_size", "100M"),
+    ("max_execution_time", "60"),
+    ("max_input_time", "60"),
+    ("max_input_vars", "5000"),
+    ("max_file_uploads", "20"),
+    ("display_errors", "On"),
+    ("date.timezone", "UTC"),
+];
+
+const SETTINGS_FILE: &str = "bocaserv.ini";
+
+/// PHP `version`'s settings: every key in `SETTINGS`, with your value or the default.
+pub fn settings(version: &str) -> Vec<(String, String)> {
+    let text = fs::read_to_string(ini_dir(version).join(SETTINGS_FILE)).unwrap_or_default();
+    let mine: BTreeMap<&str, &str> = text
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim(), v.trim().trim_matches('"')))
+        .collect();
+    SETTINGS
+        .iter()
+        .map(|(k, d)| (k.to_string(), mine.get(k).copied().unwrap_or(d).to_string()))
+        .collect()
+}
+
+/// Save PHP `version`'s settings (only the known keys, plain values) and restart its server if the sites run.
+pub fn set_settings(version: &str, values: &BTreeMap<String, String>) -> Result<()> {
+    php_dir(version)?;
+    let mut ini = String::from("; Written by BocaServ (PHP settings). Change them in BocaServ.\n");
+    for (k, v) in values {
+        if !SETTINGS.iter().any(|(s, _)| s == k) {
+            bail!("'{k}' is not a setting BocaServ manages");
+        }
+        let v = v.trim();
+        if v.is_empty()
+            || !v
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_./:+-".contains(c))
+        {
+            bail!("'{v}' is not a valid value for {k}");
+        }
+        ini += &format!("{k}={v}\n");
+    }
+    // A post bigger than post_max_size is dropped whole, so uploads need post_max_size >= upload_max_filesize.
+    let bytes = |s: &str| -> Option<u64> {
+        let (n, m) = match s.to_uppercase().chars().last()? {
+            'K' => (&s[..s.len() - 1], 1 << 10),
+            'M' => (&s[..s.len() - 1], 1 << 20),
+            'G' => (&s[..s.len() - 1], 1 << 30),
+            _ => (s, 1),
+        };
+        n.parse::<u64>().ok().map(|n| n * m)
+    };
+    if let (Some(up), Some(post)) = (
+        values.get("upload_max_filesize").and_then(|v| bytes(v)),
+        values.get("post_max_size").and_then(|v| bytes(v)),
+    ) && post < up
+    {
+        bail!("post_max_size must be at least upload_max_filesize, or uploads that size fail");
+    }
+    let dir = ini_dir(version);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join(SETTINGS_FILE), ini)?;
+    crate::sites::restart_php(version)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

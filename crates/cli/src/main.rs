@@ -117,6 +117,21 @@ enum Command {
         /// on or off
         state: Option<String>,
     },
+    /// A Laravel site's queue: pending jobs and failed jobs; `boca queue shop retry <id|all>`,
+    /// `boca queue shop forget <id|all>`, `boca queue shop clear <queue>`
+    Queue {
+        site: String,
+        /// retry, forget or clear
+        action: Option<String>,
+        /// A failed job's id, "all", or (for clear) a queue name
+        target: Option<String>,
+    },
+    /// System usage, the busiest processes (BocaServ's marked) and the AI coding CLIs on this machine
+    Monitor {
+        /// How many processes to list
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+    },
     /// Print the end of a site's logs (Laravel log, workers, PHP, web server); `--file` picks one by label
     Logs {
         site: String,
@@ -221,6 +236,13 @@ enum PhpCommand {
     Ext {
         #[command(subcommand)]
         command: ExtCommand,
+    },
+    /// php.ini settings of a version: `boca php settings upload_max_filesize=200M post_max_size=200M`;
+    /// with none, show them
+    Settings {
+        values: Vec<String>,
+        #[arg(long)]
+        php: Option<String>,
     },
     /// Xdebug step debugging (IDE on port 9003): `boca php xdebug on`; with no state, show it.
     /// The first time, add it with `boca php ext add xdebug`
@@ -553,6 +575,85 @@ fn run(command: Command) -> Result<()> {
                 "usage: boca worker <site> [queue|schedule|horizon|reverb on|off | restart]"
             ),
         },
+        Command::Queue {
+            site,
+            action,
+            target,
+        } => match (action.as_deref(), target.as_deref()) {
+            (None, _) => {
+                let q = workers::queues(&site)?;
+                println!("connection {}", q.connection);
+                for (name, n) in &q.queues {
+                    let n = if *n < 0 {
+                        "unreadable".to_string()
+                    } else {
+                        format!("{n} pending")
+                    };
+                    println!("{name:<20} {n}");
+                }
+                println!("{} failed", q.failed.len());
+                for f in &q.failed {
+                    println!(
+                        "{}  {}  {}  {}\n    {}",
+                        f.id, f.failed_at, f.queue, f.job, f.error
+                    );
+                }
+            }
+            (Some(a), Some(t)) => {
+                workers::queue_action(&site, a, t)?;
+                println!("{a} {t}: done");
+            }
+            _ => anyhow::bail!("usage: boca queue <site> [retry|forget <id|all> | clear <queue>]"),
+        },
+        Command::Monitor { top } => {
+            let gb = |b: u64| b as f64 / 1e9;
+            bocaserv_core::monitor::snapshot(top)?; // first reading sets the baseline for CPU and network
+            let s = bocaserv_core::monitor::snapshot(top)?;
+            println!(
+                "CPU {:.0}% of {} cores   memory {:.1}/{:.1} GB   network ↓{} KB/s ↑{} KB/s",
+                s.cpu,
+                s.cores,
+                gb(s.memory_used),
+                gb(s.memory_total),
+                s.net_rx / 1024,
+                s.net_tx / 1024
+            );
+            for d in &s.disks {
+                println!(
+                    "disk {:<24} {:.0} GB free of {:.0}",
+                    d.mount,
+                    gb(d.available),
+                    gb(d.total)
+                );
+            }
+            for p in &s.processes {
+                let tag = p
+                    .bocaserv
+                    .as_deref()
+                    .map(|t| format!(" [{t}]"))
+                    .unwrap_or_default();
+                println!(
+                    "{:>7} {:>5.1}% {:>7.0} MB  {}{tag}",
+                    p.pid,
+                    p.cpu,
+                    p.memory as f64 / 1e6,
+                    p.name
+                );
+            }
+            for a in bocaserv_core::monitor::ai_clis() {
+                println!(
+                    "{}: {}{}, {} tokens in the last 24 h",
+                    a.name,
+                    match (&a.path, a.signed_in) {
+                        (None, _) => "not installed",
+                        (_, false) => "not signed in",
+                        _ => "signed in",
+                    },
+                    a.plan.map(|p| format!(" ({p})")).unwrap_or_default(),
+                    a.tokens_24h
+                );
+            }
+        }
         Command::Logs { site, file, kb } => {
             let all = workers::logs(&site)?;
             let picked: Vec<_> = match &file {
@@ -645,6 +746,25 @@ fn run(command: Command) -> Result<()> {
                 println!("PHP {} ready", php_ext::remove(&v, &names)?);
             }
         },
+        Command::Php {
+            command: PhpCommand::Settings { values, php },
+        } => {
+            let v = installed_version(Tool::Php, php)?;
+            if !values.is_empty() {
+                let mut all: std::collections::BTreeMap<String, String> =
+                    php_ext::settings(&v).into_iter().collect();
+                for kv in &values {
+                    let (k, val) = kv
+                        .split_once('=')
+                        .ok_or_else(|| anyhow::anyhow!("'{kv}': use key=value"))?;
+                    all.insert(k.into(), val.into());
+                }
+                php_ext::set_settings(&v, &all)?;
+            }
+            for (k, val) in php_ext::settings(&v) {
+                println!("{k:<22} {val}");
+            }
+        }
         Command::Php {
             command: PhpCommand::Xdebug { state, php },
         } => {

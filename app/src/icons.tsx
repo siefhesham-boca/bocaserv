@@ -40,3 +40,10 @@ export const GridIcon = () => (
     <path d="M11.5 9v5M9 11.5h5" />
   </svg>
 );
+export const QueueIcon = () => (
+  <svg {...base} aria-hidden>
+    <rect x="2" y="2.5" width="12" height="3" rx="1" />
+    <rect x="2" y="6.5" width="12" height="3" rx="1" />
+    <rect x="2" y="10.5" width="7" height="3" rx="1" />
+  </svg>
+);

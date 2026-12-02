@@ -39,6 +39,9 @@ Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/st
 
 ### Developer features still missing
 - [x] Queue workers, scheduler, Horizon, Reverb per site (start/stop with the site, logs)
+- [x] Queues page: waiting and failed jobs per project, retry/delete/clear
+- [x] Menu bar: every service with status and Start/Stop/Restart
+- [x] Monitor: CPU, memory, disk, network, processes, BocaServ services, AI CLIs (Claude Code, Codex)
 - [x] Xdebug on/off per PHP version (SPX profiler still missing)
 - [ ] Dumps / debug window (dump(), dd(), queries, mail, jobs), log viewer, tinker
 - [x] Database tools: create (+_testing), import/export, snapshots and restore (auto snapshots and progress still missing)
@@ -47,7 +50,9 @@ Caddy, HeidiSQL), service settings with Laravel .env values, Node/Laravel/PHP/st
 - [ ] Framework detection beyond Laravel (Symfony, WordPress, Drupal, …), per-site nginx/Caddy overrides, extra domains
 - [ ] Git worktrees with their own domain and database
 - [ ] .env tools: restore, check against .env.example, secrets providers
-- [ ] php.ini editor per version, ODBC/ionCube, IDE support
+- [~] [x] php.ini settings per version, [ ] ODBC/ionCube, IDE support
 - [ ] Idle suspend of workers and services; pause a site
 - [ ] Site doctor, cleanup, update/rollback of BocaServ itself, bug report
-- [ ] MCP server for AI tools, TUI, command palette, themes, languages
+- [ ] MCP servers: catalog of common ones, run and connect them to projects and AI tools
+- [ ] Autopilot: task sources (Linear first) worked by the AI CLI found, one task at a time per project
+- [ ] TUI, command palette, themes, languages

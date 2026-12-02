@@ -135,6 +135,40 @@ async fn db_restore(engine: Tool, name: String, id: String) -> Res<()> {
     blocking(move || db::restore(engine, &name, &id)).await
 }
 
+#[tauri::command]
+fn php_settings(version: String) -> Vec<(String, String)> {
+    php_ext::settings(&version)
+}
+
+#[tauri::command]
+async fn php_settings_set(version: String, values: BTreeMap<String, String>) -> Res<()> {
+    blocking(move || php_ext::set_settings(&version, &values)).await
+}
+
+/// The version used outside any project (`boca use <tool> <version> --global`).
+#[tauri::command]
+fn tool_default_get(tool: Tool) -> Option<String> {
+    versions::resolve(tool, &bocaserv_core::paths::home())
+        .ok()
+        .map(|r| r.version)
+}
+
+#[tauri::command]
+async fn monitor_snapshot(limit: usize) -> Res<bocaserv_core::monitor::Snapshot> {
+    blocking(move || bocaserv_core::monitor::snapshot(limit)).await
+}
+
+/// End a process (the window asks first).
+#[tauri::command]
+async fn monitor_kill(pid: u32) -> Res<()> {
+    blocking(move || bocaserv_core::monitor::kill(pid)).await
+}
+
+#[tauri::command]
+async fn monitor_ai() -> Res<Vec<bocaserv_core::monitor::AiCli>> {
+    blocking(|| Ok(bocaserv_core::monitor::ai_clis())).await
+}
+
 /// The https://….test address of an installed admin app (Adminer, phpMyAdmin).
 #[tauri::command]
 async fn tool_url(tool: Tool) -> Res<Option<String>> {
@@ -240,6 +274,16 @@ async fn site_workers(name: String) -> Res<Vec<workers::Status>> {
 #[tauri::command]
 async fn site_worker_set(name: String, worker: workers::Worker, on: bool) -> Res<()> {
     blocking(move || workers::set(&name, worker, on)).await
+}
+
+#[tauri::command]
+async fn site_queues(name: String) -> Res<workers::Queues> {
+    blocking(move || workers::queues(&name)).await
+}
+
+#[tauri::command]
+async fn site_queue_action(name: String, action: String, id: String) -> Res<()> {
+    blocking(move || workers::queue_action(&name, &action, &id)).await
 }
 
 #[tauri::command]
@@ -379,6 +423,12 @@ pub fn run() {
             php_xdebug,
             php_xdebug_set,
             tool_url,
+            php_settings,
+            php_settings_set,
+            tool_default_get,
+            monitor_snapshot,
+            monitor_kill,
+            monitor_ai,
             db_list,
             db_admin,
             db_export,
@@ -395,6 +445,8 @@ pub fn run() {
             site_workers,
             site_worker_set,
             site_workers_restart,
+            site_queues,
+            site_queue_action,
             site_logs,
             site_log,
             site_proxy,
@@ -467,11 +519,90 @@ async fn stop_all() -> Res<()> {
     blocking(stop_everything).await
 }
 
-/// Menu-bar icon: open the window, start/stop everything, quit.
+/// The tray menu from live state: the web server and each installed service with its status and
+/// Start / Stop / Restart, then start/stop everything and quit.
+fn tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let item = |id: String, label: &str, enabled: bool| {
+        MenuItemBuilder::with_id(id, label)
+            .enabled(enabled)
+            .build(app)
+    };
+    let controls = |key: &str, title: String, running: bool| {
+        SubmenuBuilder::new(app, title)
+            .item(&item(format!("{key}:start"), "Start", !running)?)
+            .item(&item(format!("{key}:stop"), "Stop", running)?)
+            .item(&item(format!("{key}:restart"), "Restart", running)?)
+            .build()
+    };
+    let dot = |running: bool| if running { "●" } else { "○" };
+    let web = sites::is_running();
+    let mut menu = MenuBuilder::new(app)
+        .item(&MenuItemBuilder::with_id("open", "Open BocaServ").build(app)?)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&controls(
+            "web",
+            format!(
+                "{} Web server — {}",
+                dot(web),
+                if web { "Running" } else { "Stopped" }
+            ),
+            web,
+        )?);
+    for s in services::status().unwrap_or_default() {
+        let Some(v) = &s.version else { continue };
+        let state = if s.running {
+            format!("Running on {}", s.port)
+        } else {
+            "Stopped".into()
+        };
+        menu = menu.item(&controls(
+            &format!("svc:{}", s.tool.name()),
+            format!("{} {} {v} — {state}", dot(s.running), s.tool.label()),
+            s.running,
+        )?);
+    }
+    menu.item(&PredefinedMenuItem::separator(app)?)
+        .item(&MenuItemBuilder::with_id("start", "Start everything").build(app)?)
+        .item(&MenuItemBuilder::with_id("stop", "Stop everything").build(app)?)
+        .item(&PredefinedMenuItem::separator(app)?)
+        .item(&MenuItemBuilder::with_id("quit", "Quit BocaServ").build(app)?)
+        .build()
+}
+
+/// What the tray menu shows; it is rebuilt only when this changes.
+fn tray_state() -> Vec<(String, bool)> {
+    let mut v = vec![("web".to_string(), sites::is_running())];
+    for s in services::status().unwrap_or_default() {
+        v.push((format!("{}{:?}", s.tool.name(), s.version), s.running));
+    }
+    v
+}
+
+fn refresh_tray(app: &tauri::AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), tray_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+/// Run a tray action off the main thread, then refresh the menu and tell the window.
+fn tray_run(app: &tauri::AppHandle, f: impl FnOnce() -> anyhow::Result<()> + Send + 'static) {
+    use tauri::Emitter;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let result = f();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || refresh_tray(&handle));
+        // The window refreshes on this event; errors are shown there.
+        let _ = app.emit("state-changed", result.err().map(|e| format!("{e:#}")));
+    });
+}
+
+/// Menu-bar icon: open the window, each service with Start/Stop/Restart, start/stop everything, quit.
 fn tray(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+    use tauri::Manager;
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-    use tauri::{Emitter, Manager};
 
     let show = |app: &tauri::AppHandle| {
         if let Some(w) = app.get_webview_window("main") {
@@ -480,36 +611,46 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
             let _ = w.set_focus();
         }
     };
-    let menu = MenuBuilder::new(app)
-        .items(&[
-            &MenuItemBuilder::with_id("open", "Open BocaServ").build(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItemBuilder::with_id("start", "Start everything").build(app)?,
-            &MenuItemBuilder::with_id("stop", "Stop everything").build(app)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItemBuilder::with_id("quit", "Quit BocaServ").build(app)?,
-        ])
-        .build()?;
+    let menu = tray_menu(app.handle())?;
     let mut builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .tooltip("BocaServ")
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "open" => show(app),
-            id @ ("start" | "stop") => {
-                let (app, start) = (app.clone(), id == "start");
-                std::thread::spawn(move || {
-                    let result = if start {
-                        start_everything()
-                    } else {
-                        stop_everything()
+        .on_menu_event(move |app, event| {
+            let id = event.id().as_ref().to_string();
+            match id.split(':').collect::<Vec<_>>()[..] {
+                ["open"] => show(app),
+                ["start"] => tray_run(app, start_everything),
+                ["stop"] => tray_run(app, stop_everything),
+                ["quit"] => app.exit(0),
+                ["web", action] => {
+                    let action = action.to_string();
+                    tray_run(app, move || {
+                        if action != "start" {
+                            sites::stop()?;
+                        }
+                        if action != "stop" {
+                            sites::start()?;
+                        }
+                        Ok(())
+                    })
+                }
+                ["svc", tool, action] => {
+                    let (Ok(tool), action) = (tool.parse::<Tool>(), action.to_string()) else {
+                        return;
                     };
-                    // The window refreshes on this event; errors are shown there.
-                    let _ = app.emit("state-changed", result.err().map(|e| format!("{e:#}")));
-                });
+                    tray_run(app, move || {
+                        if action != "start" {
+                            services::stop(tool)?;
+                        }
+                        if action != "stop" {
+                            services::start(tool)?;
+                        }
+                        Ok(())
+                    })
+                }
+                _ => {}
             }
-            "quit" => app.exit(0),
-            _ => {}
         })
         .on_tray_icon_event(move |tray, event| {
             if let TrayIconEvent::DoubleClick {
@@ -529,6 +670,20 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
+    // Services also change from the window, the CLI or on their own: follow them.
+    let handle = app.handle().clone();
+    std::thread::spawn(move || {
+        let mut last = tray_state();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let now = tray_state();
+            if now != last {
+                last = now;
+                let h = handle.clone();
+                let _ = handle.run_on_main_thread(move || refresh_tray(&h));
+            }
+        }
+    });
     Ok(())
 }
 
