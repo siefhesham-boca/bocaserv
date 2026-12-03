@@ -60,9 +60,54 @@ struct ExtInfo {
 
 /// The extensions an installed PHP version was built with.
 pub fn installed(version: &str) -> Result<Vec<String>> {
-    let file = php_dir(version)?.join(LIST_FILE);
+    let dir = php_dir(version)?;
+    let file = dir.join(LIST_FILE);
     let text = fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-    Ok(serde_json::from_str(&text)?)
+    let mut exts: Vec<String> = serde_json::from_str(&text)?;
+    // The downloaded builds have more than their build-extensions.json says (pdo_sqlite, mbregex…), and a rebuild
+    // from that list alone drops them: add what the binary really has. Windows' list comes from its own php.ini.
+    if platform().os != Os::Windows
+        && let Ok(out) = Command::new(dir.join("php"))
+            .args(["-n", "-r", LOADED])
+            .output()
+        && out.status.success()
+    {
+        exts.extend(loaded_names(&String::from_utf8_lossy(&out.stdout)));
+        exts.sort();
+        exts.dedup();
+    }
+    Ok(exts)
+}
+
+/// Prints the loaded extensions, one per line, and `mbregex` (part of mbstring, not listed on its own) when present.
+const LOADED: &str = r#"echo implode("\n", get_loaded_extensions()), function_exists("mb_ereg") ? "\nmbregex" : "";"#;
+
+/// The extension names spc knows, from PHP's list of loaded extensions. Parts of every build are left out.
+fn loaded_names(list: &str) -> Vec<String> {
+    const ALWAYS: [&str; 11] = [
+        "core",
+        "date",
+        "hash",
+        "json",
+        "pcre",
+        "random",
+        "reflection",
+        "spl",
+        "standard",
+        "lexbor",
+        "uri",
+    ];
+    list.lines()
+        .map(|l| l.trim().to_ascii_lowercase())
+        .map(|l| {
+            if l == "zend opcache" {
+                "opcache".into()
+            } else {
+                l
+            }
+        })
+        .filter(|l| !l.is_empty() && !ALWAYS.contains(&l.as_str()))
+        .collect()
 }
 
 /// Rebuild PHP `version`'s minor line with `exts`. spc only builds the newest patch of a minor,
@@ -84,10 +129,20 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
         bail!("at least one extension is required");
     }
     let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
+    let mut exts = exts.to_vec();
     if tools::version_key(&minor) >= vec![8, 4] && exts.iter().any(|e| e == "imap") {
-        bail!(
-            "imap is no longer part of PHP since 8.4 (it moved to PECL), so it can't be built into PHP {minor}; remove it from the list"
-        );
+        // The downloaded 8.4+ builds carry imap from PECL; it can't be built in, so a rebuild goes on without it.
+        // Asking for it anew is still an error.
+        if installed(version).is_ok_and(|have| have.iter().any(|e| e == "imap")) {
+            eprintln!(
+                "note: imap can't be built into PHP {minor} (it moved to PECL), so the rebuilt PHP won't have it"
+            );
+            exts.retain(|e| e != "imap");
+        } else {
+            bail!(
+                "imap is no longer part of PHP since 8.4 (it moved to PECL), so it can't be built into PHP {minor}; remove it from the list"
+            );
+        }
     }
     let list = exts.join(",");
     // Zend extensions like xdebug can't be compiled in: spc builds them as a .so that the BocaServ ini loads.
@@ -198,7 +253,10 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
         fs::copy(&so, staging.join(format!("{s}.so")))
             .with_context(|| format!("spc did not build {}", so.display()))?;
     }
-    fs::write(staging.join(LIST_FILE), serde_json::to_string_pretty(exts)?)?;
+    fs::write(
+        staging.join(LIST_FILE),
+        serde_json::to_string_pretty(&exts)?,
+    )?;
     swap_in(&staging, &paths::tool_dir("php").join(&built))?;
     if built != version {
         tools::uninstall(Tool::Php, version)?;
@@ -601,6 +659,22 @@ pub fn set_settings(version: &str, values: &BTreeMap<String, String>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loaded_extensions_become_spc_names() {
+        let list = "Core\ndate\nlibxml\nPDO\npdo_sqlite\nZend OPcache\nmbstring\nSPL\nstandard\nuri\nmbregex";
+        assert_eq!(
+            loaded_names(list),
+            [
+                "libxml",
+                "pdo",
+                "pdo_sqlite",
+                "opcache",
+                "mbstring",
+                "mbregex"
+            ]
+        );
+    }
 
     #[test]
     fn pecl_listing_and_zip_names() {

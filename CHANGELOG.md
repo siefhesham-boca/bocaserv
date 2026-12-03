@@ -5,6 +5,9 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+### Fixes
+- Adding or removing a PHP extension rebuilt PHP from the download's own extension list, which leaves out some of what the downloaded PHP really has (pdo_sqlite; mbregex, which gives mb_split): they were silently dropped, breaking the sites that used them. BocaServ now reads the extensions from the PHP binary itself. On PHP 8.4 and newer, adding any extension also failed with "imap is no longer part of PHP"; the rebuild now goes on without imap and says so.
+
 ### Updates
 - Autopilot runs compact their context once it reaches 400k tokens, with Claude Code and with Codex, so long issues keep going instead of running out of room.
 
