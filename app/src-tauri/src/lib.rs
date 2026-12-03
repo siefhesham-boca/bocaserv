@@ -365,6 +365,11 @@ async fn autopilot_tasks() -> Res<Vec<autopilot::Task>> {
 }
 
 #[tauri::command]
+async fn autopilot_limits() -> Res<Option<autopilot::Limits>> {
+    blocking(|| Ok(autopilot::claude_limits())).await
+}
+
+#[tauri::command]
 async fn autopilot_runs() -> Res<(Vec<autopilot::Run>, bool)> {
     blocking(|| {
         autopilot::tick()?;
@@ -562,6 +567,7 @@ pub fn run() {
             share_stop,
             autopilot_activity,
             autopilot_tasks,
+            autopilot_limits,
             autopilot_runs,
             autopilot_do,
             site_logs,

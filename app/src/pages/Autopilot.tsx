@@ -10,6 +10,12 @@ const minutes = (r: AutopilotRun) => {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 };
 const STATUS: Record<AutopilotRun["status"], string> = { queued: "Waiting", running: "Working", done: "Done", failed: "Failed", stopped: "Stopped" };
+const prLabel = (t: AutopilotTask) => (t.pr ? `PR ${t.pr_status === "inReview" ? "in review" : (t.pr_status ?? "linked")}` : "");
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+const ago = (secs: number) => {
+  const m = Math.max(0, Math.round((Date.now() / 1000 - secs) / 60));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
 
 /** Your Linear issues, worked one at a time per project by Claude Code or Codex, with run times for Timemator. */
 export default function Autopilot() {
@@ -34,6 +40,10 @@ export default function Autopilot() {
   const agents = ai?.filter((a) => a.path && (a.name.startsWith("Claude") || a.name.startsWith("Codex"))) ?? [];
   const agent = settings?.agent ? agents.find((a) => a.name.toLowerCase().startsWith(settings.agent)) : agents[0];
   const active = new Set(runs?.filter((r) => r.status === "queued" || r.status === "running").map((r) => r.id));
+  const { data: limits } = useLoad(autopilotApi.limits, [runs?.map((r) => r.status).join()]);
+  const byId = new Map(tasks?.map((t) => [t.id, t]));
+  const open = tasks?.filter((t) => !t.done) ?? [];
+  const finished = tasks?.filter((t) => t.done) ?? [];
 
   if (openId) {
     return (
@@ -98,6 +108,15 @@ export default function Autopilot() {
               <span className="stat-label">Waiting</span>
               <span className="stat-value">{runs?.filter((r) => r.status === "queued").length ?? "…"}</span>
             </div>
+            {limits && (
+              <div className="stat" title={`5 hours resets ${startedAt(limits.five_hour_resets)}, the week ${startedAt(limits.seven_day_resets)}`}>
+                <span className="stat-label">Claude plan</span>
+                <span className="stat-value small">
+                  {pct(limits.five_hour)} of 5 hours · {pct(limits.seven_day)} of the week
+                  <span className="faint"> · read {ago(limits.at)}</span>
+                </span>
+              </div>
+            )}
           </div>
 
           {runs && runs.length > 0 && (
@@ -114,6 +133,8 @@ export default function Autopilot() {
                       <div className="sub">
                         {STATUS[r.status]}
                         {r.started > 0 && ` · ${minutes(r)}`} · {r.agent} · {r.folder}
+                        {byId.get(r.id) && ` · Linear: ${byId.get(r.id)!.state}`}
+                        {byId.get(r.id)?.pr && ` · ${prLabel(byId.get(r.id)!)}`}
                       </div>
                     </button>
                     {r.status === "running" || r.status === "queued" ? (
@@ -147,10 +168,10 @@ export default function Autopilot() {
             </div>
             {tasksError && <p className="muted">{tasksError}</p>}
             {!tasks && !tasksError && <p className="muted">Reading Linear…</p>}
-            {tasks && tasks.length === 0 && <p className="muted">No open issues are assigned to you.</p>}
-            {tasks && tasks.length > 0 && (
+            {tasks && open.length === 0 && <p className="muted">No open issues are assigned to you.</p>}
+            {open.length > 0 && (
               <div className="list">
-                {tasks.map((t) => (
+                {open.map((t) => (
                   <div className="svc-row" key={t.id}>
                     <button className="row-open grow" onClick={() => setOpenId(t.id)}>
                       <div className="title">
@@ -158,8 +179,14 @@ export default function Autopilot() {
                       </div>
                       <div className="sub">
                         {t.state} · {t.project ?? t.team} · {t.folder ?? "no folder picked"}
+                        {t.pr && ` · ${prLabel(t)}`}
                       </div>
                     </button>
+                    {t.pr && (
+                      <button className="btn ghost sm" onClick={() => openUrl(t.pr!)}>
+                        Open PR
+                      </button>
+                    )}
                     <button className="btn ghost sm" onClick={() => openUrl(t.url)}>
                       Open in Linear
                     </button>
@@ -177,6 +204,32 @@ export default function Autopilot() {
               </div>
             )}
           </section>
+
+          {finished.length > 0 && (
+            <section className="group">
+              <h2 className="group-title">Finished in the last 14 days</h2>
+              <div className="list">
+                {finished.map((t) => (
+                  <div className="svc-row" key={t.id}>
+                    <button className="row-open grow" onClick={() => setOpenId(t.id)}>
+                      <div className="title">
+                        <span className="mono">{t.id}</span> {t.title}
+                      </div>
+                      <div className="sub">
+                        {t.state} · {t.project ?? t.team}
+                        {t.pr ? ` · ${prLabel(t)}` : " · no pull request linked"}
+                      </div>
+                    </button>
+                    {t.pr && (
+                      <button className="btn ghost sm" onClick={() => openUrl(t.pr!)}>
+                        Open PR
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       )}
 
@@ -342,7 +395,7 @@ function TaskPage(p: {
   const url = run?.url || task?.url || "";
   const description = task?.description || run?.description || "";
   const folder = run?.folder || task?.folder;
-  const noPr = run?.status === "done" && !!act && !act.pr;
+  const noPr = run?.status === "done" && !!act && !act.pr && !task?.pr;
   const status = noPr ? "Ended without a pull request" : run ? STATUS[run.status] : "Not run yet";
   const reached = act?.reached ?? -1;
   const failed = run?.status === "failed" || run?.status === "stopped" || !!act?.failed;
@@ -362,9 +415,9 @@ function TaskPage(p: {
               Open in Linear
             </button>
           )}
-          {act?.pr && (
-            <button className="btn" onClick={() => openUrl(act.pr)}>
-              Open pull request
+          {(act?.pr || task?.pr) && (
+            <button className="btn" onClick={() => openUrl((act?.pr || task?.pr)!)}>
+              Open pull request{task?.pr_status ? ` (${prLabel(task).slice(3)})` : ""}
             </button>
           )}
           {run?.status === "running" || run?.status === "queued" ? (

@@ -732,12 +732,22 @@ fn run(command: Command) -> Result<()> {
         Command::Autopilot { action, id } => match (action.as_deref(), id.as_deref()) {
             (None, _) => {
                 autopilot::tick()?;
+                if let Some(l) = autopilot::claude_limits() {
+                    println!(
+                        "Claude plan: {:.0}% of 5 hours, {:.0}% of the week",
+                        l.five_hour * 100.0,
+                        l.seven_day * 100.0
+                    );
+                }
                 for r in autopilot::runs()? {
                     println!("{:<10} {:<8} {}  ({})", r.id, r.status, r.title, r.folder);
                 }
                 for t in autopilot::tasks()? {
                     let folder = t.folder.as_deref().unwrap_or("no folder set");
-                    println!("{:<10} {:<12} {}  [{folder}]", t.id, t.state, t.title);
+                    let pr =
+                        t.pr.map(|u| format!("  PR {}: {u}", t.pr_status.unwrap_or_default()))
+                            .unwrap_or_default();
+                    println!("{:<10} {:<12} {}  [{folder}]{pr}", t.id, t.state, t.title);
                 }
             }
             (Some("queue"), Some(id)) => println!("{id}: queued in {}", autopilot::queue(id)?),

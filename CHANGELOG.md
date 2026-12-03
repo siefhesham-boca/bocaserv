@@ -5,6 +5,12 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+### Updates
+
+- Autopilot shows the pull request linked to each Linear issue and its state (in review, merged, closed), including work done by hand outside Autopilot.
+- Autopilot lists issues you finished in the last 14 days and shows each run's state in Linear.
+- Autopilot shows how much of your Claude plan is used (5 hours and the week), as the newest Claude run read it. `boca autopilot` prints it too.
+
 ## [0.3.1] - 2026-12-03
 
 ### Fixes
