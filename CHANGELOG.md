@@ -5,6 +5,9 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+### Updates
+- Autopilot runs compact their context once it reaches 400k tokens, with Claude Code and with Codex, so long issues keep going instead of running out of room.
+
 ## [0.3.0] - 2026-12-02
 
 ### Fixes

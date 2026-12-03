@@ -354,9 +354,13 @@ fn start(t: &Task, r: &mut Run, s: &Settings) -> Result<()> {
             "approval_policy=\"never\"",
             "-c",
             "sandbox_workspace_write.network_access=true",
+            "-c",
+            "model_auto_compact_token_limit=400000",
             "-",
         ]);
     }
+    // Long runs compact their context at 400k tokens (the env var wins over any compact setting the user has).
+    cmd.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000");
     let _ = fs::remove_file(&exit);
     sites::spawn_group(
         cmd,
