@@ -130,6 +130,15 @@ pub fn rebuild(version: &str, exts: &[String]) -> Result<String> {
     }
     let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
     let mut exts = exts.to_vec();
+    // A name read from the binary that spc doesn't know (a part of every build in a newer PHP) would stop the build.
+    if let Ok(known) = available() {
+        exts.retain(|e| {
+            known.contains(e) || {
+                eprintln!("note: leaving out '{e}': static-php-cli can't build it (it is part of PHP itself or unknown)");
+                false
+            }
+        });
+    }
     if tools::version_key(&minor) >= vec![8, 4] && exts.iter().any(|e| e == "imap") {
         // The downloaded 8.4+ builds carry imap from PECL; it can't be built in, so a rebuild goes on without it.
         // Asking for it anew is still an error.
