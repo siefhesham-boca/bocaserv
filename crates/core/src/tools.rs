@@ -1809,9 +1809,25 @@ fn verify(url: &str, want: &str, got: &str) -> Result<()> {
 
 // ---- http + files ----
 
+/// The HTTP client for every request BocaServ makes. A mirror that doesn't answer (cloud machines often can't reach
+/// some, or only over IPv6) fails within a minute and the next one is tried, instead of hanging for many minutes.
+pub(crate) fn http() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        let secs = |s| Some(std::time::Duration::from_secs(s));
+        ureq::Agent::config_builder()
+            .timeout_connect(secs(30))
+            .timeout_recv_response(secs(60))
+            // Per read, so big downloads take as long as they need while data keeps coming.
+            .timeout_per_read(secs(60))
+            .build()
+            .into()
+    })
+}
+
 /// GET with GitHub's API token when one is set (60 requests/hour without it).
 fn get(url: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
-    let req = ureq::get(url);
+    let req = http().get(url);
     match std::env::var("GITHUB_TOKEN") {
         Ok(t) if url.starts_with("https://api.github.com/") && !t.is_empty() => {
             req.header("Authorization", format!("Bearer {t}"))
@@ -1905,7 +1921,8 @@ pub fn on_progress(f: Box<ProgressFn>) {
 }
 
 fn download_once(url: &str, dest: &Path) -> Result<(String, String)> {
-    let body = ureq::get(url)
+    let body = http()
+        .get(url)
         .call()
         .with_context(|| format!("GET {url}"))?
         .into_body();

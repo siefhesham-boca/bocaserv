@@ -7,6 +7,7 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ### Fixes
 - Adding or removing a PHP extension rebuilt PHP from the download's own extension list, which leaves out some of what the downloaded PHP really has (pdo_sqlite; mbregex, which gives mb_split): they were silently dropped, breaking the sites that used them. BocaServ now reads the extensions from the PHP binary itself. On PHP 8.4 and newer, adding any extension also failed with "imap is no longer part of PHP"; the rebuild now goes on without imap and says so.
+- A download server that didn't answer (cloud machines often can't reach GNU's, or reach it only over IPv6, which they don't have) left installs hanging for many minutes. Every BocaServ request now gives up after 30 seconds without a connection or a minute without data, then tries the next mirror; adding PostGIS fetches GMP from kernel.org's GNU mirror first.
 
 ### Updates
 - Autopilot runs compact their context once it reaches 400k tokens, with Claude Code and with Codex, so long issues keep going instead of running out of room.

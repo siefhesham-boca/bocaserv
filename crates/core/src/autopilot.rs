@@ -140,7 +140,8 @@ fn linear(key: &str, query: &str) -> Result<serde_json::Value> {
     if key.trim().is_empty() {
         bail!("add your Linear API key in Autopilot settings first");
     }
-    let v: serde_json::Value = ureq::post("https://api.linear.app/graphql")
+    let v: serde_json::Value = crate::tools::http()
+        .post("https://api.linear.app/graphql")
         .header("Authorization", key.trim())
         .send_json(serde_json::json!({ "query": query }))
         .context("asking Linear (is the API key right?)")?

@@ -19,8 +19,9 @@ pub const AVAILABLE: [&str; 1] = ["postgis"];
 // GMP's published hash); bump them together when a new PostGIS needs newer libraries.
 const SOURCES: [(&[&str], &str); 5] = [
     (
-        // GNU's mirror network first: ftp.gnu.org itself often times out from cloud machines (GitHub's runners).
+        // kernel.org's GNU mirror first: GNU's own servers often don't answer cloud machines (GitHub's runners).
         &[
+            "https://mirrors.kernel.org/gnu/gmp/gmp-6.3.0.tar.xz",
             "https://ftpmirror.gnu.org/gmp/gmp-6.3.0.tar.xz",
             "https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz",
             "https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz",
