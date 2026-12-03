@@ -5,6 +5,8 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-03
+
 ### Updates
 
 - Autopilot shows the pull request linked to each Linear issue and its state (in review, merged, closed), including work done by hand outside Autopilot.
