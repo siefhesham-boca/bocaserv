@@ -135,8 +135,13 @@ pub fn hosts_in_sync(names: &[String]) -> bool {
 
 /// Make BocaServ's /etc/hosts block list `names` (full host names under `tld`), asking for the admin password only
 /// when it has to change. macOS only: on Linux and Windows the OS resolver setup already reaches curl.
+/// Only after `boca setup`: without it nobody agreed to admin prompts, and a headless start (CI, SSH) would hang
+/// on the password dialog.
 pub fn sync_hosts(boca_exe: &Path, tld: &str, names: &[String]) -> Result<()> {
-    if platform().os != Os::Macos || hosts_in_sync(names) {
+    if platform().os != Os::Macos
+        || !resolver_installed(tld, crate::dns::PORT)
+        || hosts_in_sync(names)
+    {
         return Ok(());
     }
     validate_hosts(tld, names)?;
