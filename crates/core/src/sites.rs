@@ -771,6 +771,26 @@ pub fn start() -> Result<Vec<Site>> {
             tail.into_iter().rev().collect::<Vec<_>>().join("\n")
         );
     }
+
+    // So one site's PHP can call another's https://<site>.<tld>: its curl reads neither the OS's per-TLD resolver nor
+    // the keychain. After Caddy, which makes the CA on its first start. Neither stops the sites from being served.
+    match crate::php_ext::trust_local_ca() {
+        Ok(changed) => {
+            for version in changed.iter().filter(|v| versions.contains(v)) {
+                restart_php(version)?;
+            }
+        }
+        Err(e) => eprintln!("Note: PHP couldn't be set to trust BocaServ's certificates: {e:#}"),
+    }
+    let names: Vec<String> = sites
+        .iter()
+        .map(|s| format!("{}.{}", s.name, cfg.tld))
+        .collect();
+    if let Err(e) = crate::privileged::sync_hosts(&std::env::current_exe()?, &cfg.tld, &names) {
+        eprintln!(
+            "Note: new sites weren't added to /etc/hosts, so PHP can't reach them by name: {e:#}"
+        );
+    }
     Ok(sites)
 }
 

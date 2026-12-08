@@ -305,6 +305,57 @@ pub fn ini_dir(version: &str) -> PathBuf {
     paths::home().join("php-ini").join(version)
 }
 
+// ---- trusting BocaServ's local CA ----
+
+const CA_INI: &str = "bocaserv-ca.ini";
+
+/// The system's CA bundle. Static PHP's OpenSSL reads a file, not the macOS keychain where BocaServ's CA is trusted.
+fn system_ca_bundle() -> Option<&'static Path> {
+    [
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|p| p.is_file())
+}
+
+/// Make every installed PHP trust BocaServ's CA (the system's CAs plus Caddy's root), so one local app can call
+/// another's https://<site>.test URL. Returns the versions whose ini changed, which need their PHP server restarted.
+/// Does nothing until Caddy has made its CA, and on Windows (its PHP uses the Windows certificate store).
+pub fn trust_local_ca() -> Result<Vec<String>> {
+    let cert = crate::privileged::ca_cert();
+    let (Some(system), true, false) = (system_ca_bundle(), cert.is_file(), cfg!(windows)) else {
+        return Ok(Vec::new());
+    };
+    let bundle = paths::home().join("ca-bundle.pem");
+    let contents = fs::read_to_string(system)? + "\n" + &fs::read_to_string(&cert)?;
+    if fs::read_to_string(&bundle).ok().as_deref() != Some(contents.as_str()) {
+        fs::write(&bundle, &contents)?;
+    }
+    let ini = format!(
+        "; Written by BocaServ: trust its local CA for https://<site>.test calls.\nopenssl.cafile=\"{0}\"\ncurl.cainfo=\"{0}\"\n",
+        bundle.display()
+    );
+    let mut changed = Vec::new();
+    let installed = fs::read_dir(paths::tool_dir("php"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    for entry in installed.filter(|e| e.path().is_dir()) {
+        let version = entry.file_name().to_string_lossy().to_string();
+        let dir = ini_dir(&version);
+        let file = dir.join(CA_INI);
+        if fs::read_to_string(&file).ok().as_deref() != Some(ini.as_str()) {
+            fs::create_dir_all(&dir)?;
+            fs::write(&file, &ini)?;
+            changed.push(version);
+        }
+    }
+    Ok(changed)
+}
+
 /// Whether PHP `version` has Xdebug, and whether it is on.
 pub fn xdebug(version: &str) -> (bool, bool) {
     let dir = paths::tool_dir("php").join(version);

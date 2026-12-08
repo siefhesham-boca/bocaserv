@@ -51,7 +51,7 @@ pub fn run_as_root(boca_exe: &Path, action: &str, tld: &str, port: u16) -> Resul
             let need_root = if action == "setup" {
                 !file.exists()
             } else {
-                resolver_installed(tld, port)
+                resolver_installed(tld, port) || !hosts_in_sync(&[])
             };
             if need_root {
                 let shell = args
@@ -89,8 +89,119 @@ pub fn run_as_root(boca_exe: &Path, action: &str, tld: &str, port: u16) -> Resul
     Ok(())
 }
 
+// ---- /etc/hosts ----
+//
+// PHP's curl (static-php-cli builds it with c-ares) reads only /etc/hosts and /etc/resolv.conf, not
+// /etc/resolver/<tld>, so one app calling another's .test URL can't find it. A marked block in /etc/hosts lists
+// every site for it; browsers keep using the DNS responder.
+
+const HOSTS: &str = "/etc/hosts";
+const HOSTS_START: &str = "# BocaServ sites (managed by BocaServ, edits here are replaced)";
+const HOSTS_END: &str = "# BocaServ sites end";
+
+/// `current` with BocaServ's block replaced by one for `names` (no block when there are none).
+pub fn with_hosts_block(current: &str, names: &[String]) -> String {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for line in current.lines() {
+        if line == HOSTS_START {
+            inside = true;
+        } else if line == HOSTS_END {
+            inside = false;
+        } else if !inside {
+            out.push(line.to_string());
+        }
+    }
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    if !names.is_empty() {
+        out.push(String::new());
+        out.push(HOSTS_START.into());
+        // A few names per line: some resolvers cap the line length.
+        for chunk in names.chunks(8) {
+            out.push(format!("127.0.0.1 {}", chunk.join(" ")));
+            out.push(format!("::1 {}", chunk.join(" ")));
+        }
+        out.push(HOSTS_END.into());
+    }
+    out.join("\n") + "\n"
+}
+
+/// Whether /etc/hosts already lists exactly `names` in BocaServ's block (it is readable without root).
+pub fn hosts_in_sync(names: &[String]) -> bool {
+    fs::read_to_string(HOSTS).is_ok_and(|current| with_hosts_block(&current, names) == current)
+}
+
+/// Make BocaServ's /etc/hosts block list `names` (full host names under `tld`), asking for the admin password only
+/// when it has to change. macOS only: on Linux and Windows the OS resolver setup already reaches curl.
+pub fn sync_hosts(boca_exe: &Path, tld: &str, names: &[String]) -> Result<()> {
+    if platform().os != Os::Macos || hosts_in_sync(names) {
+        return Ok(());
+    }
+    validate_hosts(tld, names)?;
+    let shell = [
+        boca_exe.display().to_string(),
+        "privileged".into(),
+        "hosts".into(),
+        tld.into(),
+    ]
+    .into_iter()
+    .chain(names.iter().cloned())
+    .map(|a| sh_quote(&a))
+    .collect::<Vec<_>>()
+    .join(" ");
+    let script = format!(
+        "do shell script \"{}\" with prompt \"BocaServ needs your password to add your .{tld} sites to /etc/hosts.\" with administrator privileges",
+        applescript_escape(&shell)
+    );
+    let out = Command::new("osascript").arg("-e").arg(script).output()?;
+    if !out.status.success() {
+        bail!(
+            "updating /etc/hosts failed or was cancelled: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
+/// Only plain host names under the TLD, so the root step can't write anything else into /etc/hosts.
+fn validate_hosts(tld: &str, names: &[String]) -> Result<()> {
+    validate("setup", tld, &ca_cert())?;
+    for name in names {
+        let ok = name.len() <= 253
+            && name.ends_with(&format!(".{tld}"))
+            && name.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            });
+        if !ok {
+            bail!("invalid site name '{name}'");
+        }
+    }
+    Ok(())
+}
+
+fn write_hosts(names: &[String]) -> Result<()> {
+    let current = fs::read_to_string(HOSTS).context("reading /etc/hosts")?;
+    let next = with_hosts_block(&current, names);
+    if next != current {
+        fs::write(HOSTS, next).context("writing /etc/hosts")?;
+    }
+    Ok(())
+}
+
 /// Entry point of `boca privileged …` (already running as root).
 pub fn perform(args: &[String]) -> Result<()> {
+    if let [action, tld, names @ ..] = args
+        && action == "hosts"
+    {
+        validate_hosts(tld, names)?;
+        return write_hosts(names);
+    }
     let [action, tld, port, cert] = args else {
         bail!("usage: boca privileged <setup|undo> <tld> <port> <cert>");
     };
@@ -122,6 +233,7 @@ pub fn perform(args: &[String]) -> Result<()> {
             if fs::read_to_string(&file).is_ok_and(|s| s == ours) {
                 fs::remove_file(&file)?;
             }
+            write_hosts(&[])?;
         }
         _ => unreachable!(),
     }
@@ -527,6 +639,32 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn hosts_block_is_replaced_and_removed_without_touching_other_lines() {
+        let names: Vec<String> = (1..=9).map(|i| format!("s{i}.test")).collect();
+        let base = "127.0.0.1\tlocalhost\n127.0.0.1 mine.test\n";
+        let with = with_hosts_block(base, &names);
+        assert!(with.starts_with(base));
+        assert!(with.contains(
+            "127.0.0.1 s1.test s2.test s3.test s4.test s5.test s6.test s7.test s8.test\n"
+        ));
+        assert!(with.contains("::1 s9.test\n"));
+        assert_eq!(with_hosts_block(&with, &names), with, "already in sync");
+        let fewer = with_hosts_block(&with, &names[..1]);
+        assert!(!fewer.contains("s2.test") && fewer.contains("127.0.0.1 s1.test\n"));
+        assert_eq!(with_hosts_block(&with, &[]), base);
+    }
+
+    #[test]
+    fn hosts_names_must_be_plain_names_under_the_tld() {
+        let ok = |n: &str| validate_hosts("test", &[n.to_string()]).is_ok();
+        assert!(ok("pcrm-e2e.test") && ok("a.b.test"));
+        assert!(
+            !ok("evil.com") && !ok("x.test\n1.2.3.4 bank.com") && !ok("x test") && !ok(".test")
+        );
+        assert!(!ok("UPPER.test") && !ok("a..test"));
     }
 
     #[test]
