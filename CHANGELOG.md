@@ -5,6 +5,10 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+### Fixes
+
+- PHP can call other local sites by their `https://<site>.test` address (one app calling another's API). PHP's curl doesn't use `/etc/resolver/test` or the keychain, so on macOS BocaServ now keeps a marked block in `/etc/hosts` with every site (it asks for your password only when a site is added or removed), and every PHP version trusts BocaServ's certificate through a `ca-bundle.pem` with the system's certificates plus BocaServ's.
+
 ## [0.3.2] - 2026-12-03
 
 ### Updates

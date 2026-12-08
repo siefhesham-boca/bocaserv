@@ -68,7 +68,7 @@ Tools are **not bundled**; they are downloaded into BocaServ's data dir on deman
 
 | OS      | Approach (one-time admin) |
 |---------|---------------------------|
-| macOS   | Tiny DNS responder inside BocaServ on `127.0.0.1:53535`, answering `*.test -> 127.0.0.1`; `/etc/resolver/test` points there. No dnsmasq needed. |
+| macOS   | Tiny DNS responder inside BocaServ on `127.0.0.1:53535`, answering `*.test -> 127.0.0.1`; `/etc/resolver/test` points there. No dnsmasq needed. PHP's curl (c-ares) ignores `/etc/resolver`, so a managed block in `/etc/hosts` also lists every site (updated as root, with a password prompt, only when sites change). |
 | Linux   | Same responder; register it with systemd-resolved for `~test`. Fallback: managed block in `/etc/hosts`. |
 | Windows | Managed block in `C:\Windows\System32\drivers\etc\hosts` (updated via elevated helper when sites change). |
 
