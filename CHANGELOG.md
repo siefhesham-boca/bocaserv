@@ -5,6 +5,8 @@ Each release's notes on GitHub are taken from its section here, grouped as Fixes
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-09
+
 ### Fixes
 
 - `boca start` no longer hangs on macOS when `boca setup` was never run (CI, SSH): the `/etc/hosts` block is only kept, and the password only asked for, once the one-time admin setup is done.
